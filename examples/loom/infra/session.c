@@ -64,6 +64,22 @@ void loom_append(char *buf, int cap, int *len, const char *add) {
     buf[*len] = 0;
 }
 
+/* A lead byte says how many bytes its character takes; the continuation bytes
+ * that follow it are counted from the end of the buffer. Only the tail can be
+ * incomplete, so this stops after four bytes back. */
+int loom_utf8_complete_len(const char *s, int len) {
+    int back = 0;
+    while (back < 3 && back < len) {
+        unsigned char c = (unsigned char)s[len - 1 - back];
+        if ((c & 0xC0) != 0x80) {
+            int need = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+            return back + 1 >= need ? len : len - 1 - back;
+        }
+        back++;
+    }
+    return len;   /* no lead byte in the last four: nothing to hold back */
+}
+
 /* Call with the lock held. The transcript keeps the last few turns; the request
  * is built from the same list, so what the window shows is what was sent. */
 void loom_turn_push(bool mine, const char *text) {

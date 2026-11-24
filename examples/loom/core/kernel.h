@@ -22,6 +22,14 @@
 #define LOOM_MAX_PROMPTS  8
 #define LOOM_STATE_CAP  2048
 
+/* A plugin's state has to fit the pool the kernel hands out. The kernel zeroes
+ * exactly the bytes a descriptor declares, so the number has to be true; this
+ * proves it at build time, in the file that knows the struct. A negative array
+ * length is how C99 says "this cannot be", and the typedef name carries the
+ * plugin's own type, so two plugins cannot collide in the amalgamation. */
+#define LOOM_STATE_FITS(type) \
+    typedef char loom_state_fits_##type[(sizeof(type) <= LOOM_STATE_CAP) ? 1 : -1]
+
 /* The regions the shell draws. A plugin names the one it adds into. */
 typedef enum loom_slot {
     LOOM_SLOT_ROOT = 0,
@@ -113,6 +121,7 @@ typedef struct loom_instance {
     bool enabled;
     bool pending;                  /* an injected service is missing */
     bool from_patch;               /* its default came from the patch table */
+    bool applied;                  /* its apply ran and its dispose has not */
     void *state;
 } loom_instance;
 
@@ -146,9 +155,14 @@ struct loom_kernel {
 };
 
 /* What a plugin may do from apply. The prompt section is declared in the
- * descriptor, not registered, as Cordis does with systemPrompt.section. */
+ * descriptor, not registered, as Cordis does with systemPrompt.section, and
+ * apply and dispose are the pair Cordis reloads a plugin with: every rebuild
+ * disposes what it applied, then applies it again. */
 void loom_add_draw(loom_ctx *c, loom_slot slot, int order, loom_draw_fn fn);
 void loom_add_hook(loom_ctx *c, loom_hook hook, loom_hook_fn fn);
+/* A tool is a promise the worker can run it: the request carries every tool
+ * registered here, and `loom_run_tool` is what answers for the name. Register
+ * one only where something can serve it. */
 void loom_add_tool(loom_ctx *c, const char *name, const char *description, const char *params);
 void loom_add_tab(loom_ctx *c, const char *id, const char *title, const char *icon, const char *detail,
                          int order, loom_draw_fn draw);

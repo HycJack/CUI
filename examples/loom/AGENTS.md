@@ -52,6 +52,12 @@ request itself) belongs to `infra/session.c`, not to a plugin.
   profile into a log, a test, a screenshot or a commit.
 - **Keep content and rendering apart**: `plugins/<name>.c` draws, `core/content.c`
   holds the words and the sample data, `infra/` holds the machinery.
+- **Text is UTF-8 and the embedded faces are Latin only.** A glyph the face does
+  not cover has zero advance, so a missing script draws as *nothing* — not as a
+  box. `infra/fonts.c` is what makes other scripts appear, and every `cui_ctx`
+  needs its own call. Do not hard-code a font path in drawing code, and never
+  hand the renderer a buffer whose tail may be half a character: ask
+  `loom_utf8_complete_len` first, the way `plugins/llm.c` does.
 
 ## Build and check
 
@@ -111,6 +117,9 @@ Any change has to leave these true — they are the demo:
 - Narrow window (< 760): the sidebar becomes a drawer, the aside is a fullscreen
   panel below 768.
 - Two questions in a row: the second request carries the first answer.
+- Chinese typed into the composer shows as it is typed, and Chinese in a streamed
+  answer shows while it arrives — including a piece that ends in the middle of a
+  character, which must hold back one frame rather than draw a mark.
 
 ## Style
 

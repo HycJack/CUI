@@ -19,6 +19,10 @@ extern const cui_source loom_sources[];
 /* The scripted answer, the one the demo shows with no key configured. */
 extern const char loom_answer_text[];
 
+/* The question the transcript opens with. The window draws it and the request
+ * carries it, so the two cannot drift apart. */
+extern const char loom_opening_question[];
+
 /* The sessions the sidebar lists: the newest first, and how long ago each was
  * touched, which is the one thing the row says at its right edge. */
 typedef struct loom_chat_row {

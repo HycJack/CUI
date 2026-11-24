@@ -64,6 +64,11 @@ void loom_unlock(void);
 /* Appends, never past the buffer: the stream arrives in pieces. */
 void loom_append(char *buf, int cap, int *len, const char *add);
 
+/* The length of the longest prefix that ends on a character boundary. A stream
+ * arrives in pieces that can cut a multi byte character in half, and half a
+ * character is not text: the renderer gets the prefix, the rest next frame. */
+int loom_utf8_complete_len(const char *s, int len);
+
 /* Call with the lock held. The transcript keeps the last few turns; the request
  * is built from the same list, so what the window shows is what was sent. */
 void loom_turn_push(bool mine, const char *text);

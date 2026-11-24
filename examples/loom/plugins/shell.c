@@ -8,12 +8,16 @@ static void shell_draw(cui_ctx *ui, loom_ctx *c) {
     loom_kernel *k = c->k;
     loom_app *app = k->app;
     float vw = cui_viewport_size(ui).x;
+    /* Both side columns ask the kernel the same question before taking any
+     * room: with the plugin that owns one turned off, the region is not there
+     * at all and the conversation has the width back. */
+    bool has_sidebar = loom_slot_any(k, LOOM_SLOT_SIDEBAR);
     /* The column is a column of the page, not a card over it: below 1180 it has
      * no room, so it takes the fullscreen presentation instead. */
     bool wanted = app->aside_open && loom_slot_any(k, LOOM_SLOT_ASIDE);
     bool docked = vw >= 1180 && wanted && !app->aside_full;
     cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_STRETCH, .bg = CUI_COLOR_BACKGROUND) {
-        if (!app->narrow) {
+        if (!app->narrow && has_sidebar) {
             float left = app->rail ? 56.0f : 268.0f;
             cui_column(ui, .width = CUI_PX(left), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE_MUTED,
                        .pad = app->rail ? 8 : 10) {
@@ -55,7 +59,7 @@ static void shell_draw(cui_ctx *ui, loom_ctx *c) {
         }
     }
     loom_draw_slot(ui, k, LOOM_SLOT_OVERLAY);
-    if (app->narrow) {
+    if (app->narrow && has_sidebar) {
         cui_sheet(ui, "Loom", &app->drawer, .side = CUI_SIDE_LEFT, .size = 300) {
             loom_draw_slot(ui, k, LOOM_SLOT_SIDEBAR);
         }

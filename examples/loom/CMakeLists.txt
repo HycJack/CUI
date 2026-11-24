@@ -44,6 +44,7 @@ set(LOOM_SOURCES
     infra/tools.c
     infra/stream.c
     infra/worker.c
+    infra/fonts.c
 
     plugins/topbar.c
     plugins/sidebar.c

@@ -17,6 +17,8 @@ const cui_source loom_sources[] = {
     { "Spring physics for interface motion", "https://motionbook.dev/springs", "Why spring physics feel more natural than cubic beziers for interface motion." },
 };
 
+const char loom_opening_question[] = "Why do immediate mode toolkits feel so fast? Cite a few sources.";
+
 const char loom_answer_text[] =
     "Mostly because they do very little per frame. The interface is rebuilt from your data each frame, laid out "
     "in one pass and drawn in a handful of batches, so there is no tree of widget objects to keep in sync.\n\n"
