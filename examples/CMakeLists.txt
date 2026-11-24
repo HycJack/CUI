@@ -22,6 +22,14 @@ cui_example(tracker tracker.c)
 cui_example(music music.c)
 cui_example(finance finance.c)
 cui_example(assistant assistant.c)
+cui_example(assistant_plugins assistant_plugins.c)
+# the llm plugin talks to an OpenAI compatible endpoint over WinHTTP
+if(WIN32)
+    target_link_libraries(assistant_plugins PRIVATE winhttp)
+endif()
+# the same program split into a project: core/ is the plugin system, plugins/
+# one file per module, infra/ everything that is not the UI
+add_subdirectory(loom)
 cui_example(todo todo.c)
 cui_example(caffeine caffeine.c)
 cui_example(titlebar titlebar.c)

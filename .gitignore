@@ -36,3 +36,5 @@ compile_commands.json
 # local tool state (the repository's own CLAUDE.md is tracked; personal ones are not)
 /.claude/
 CLAUDE.local.md
+# the code index a local analysis tool keeps
+.codegraph/
