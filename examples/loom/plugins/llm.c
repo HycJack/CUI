@@ -24,8 +24,17 @@ static void llm_generate(cui_ctx *ui, loom_ctx *c, void *event) {
     loom_lock();
     loom_net_state state = g_engine.state;
     if (state == LOOM_NET_IDLE) { loom_unlock(); return; }
-    snprintf(g_view_text, sizeof g_view_text, "%s", g_engine.text);
-    snprintf(g_view_reason, sizeof g_view_reason, "%s", g_engine.reasoning);
+    /* Copy what is complete: a stream can hand over half a character, and half
+     * a character at the end of the answer draws as a replacement mark for one
+     * frame. The rest of it arrives with the next piece. */
+    int tn = loom_utf8_complete_len(g_engine.text, g_engine.text_len);
+    if (tn > (int)sizeof g_view_text - 1) tn = (int)sizeof g_view_text - 1;
+    memcpy(g_view_text, g_engine.text, (size_t)tn);
+    g_view_text[tn] = 0;
+    int rn = loom_utf8_complete_len(g_engine.reasoning, g_engine.reasoning_len);
+    if (rn > (int)sizeof g_view_reason - 1) rn = (int)sizeof g_view_reason - 1;
+    memcpy(g_view_reason, g_engine.reasoning, (size_t)rn);
+    g_view_reason[rn] = 0;
     out->prompt_tokens = g_engine.prompt_tokens;
     out->completion_tokens = g_engine.completion_tokens;
     out->tool_count = g_engine.tool_count < LOOM_MAX_TOOL_EVENTS ? g_engine.tool_count : LOOM_MAX_TOOL_EVENTS;

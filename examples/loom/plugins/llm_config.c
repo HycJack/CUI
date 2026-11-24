@@ -14,10 +14,13 @@
 
 typedef struct llm_config_state {
     bool was_open;
+    bool key_on_open;              /* so a key added or removed reloads the tree */
     int tab;
     char test[300];
     bool test_ok;
 } llm_config_state;
+
+LOOM_STATE_FITS(llm_config_state);
 
 typedef struct loom_probe { volatile bool busy; bool ok; char result[300]; } loom_probe;
 
@@ -85,11 +88,25 @@ static void loom_probe_start(void) {
 #endif
 }
 
+/* Saving can turn a key on or off, and that decides which plugin answers and
+ * which tools the request carries, so a composition built around the old answer
+ * is stale. Cordis reloads a dependent the same way when a service it injects
+ * appears or goes away; here the service is `responder` and the key is what
+ * makes one of its two providers answer. */
+static void llm_config_saved(loom_kernel *k, llm_config_state *st) {
+    loom_llm_config_save();
+    bool key = loom_llm_key()[0] != 0;
+    if (key == st->key_on_open) return;
+    st->key_on_open = key;
+    k->dirty = true;
+}
+
 static void llm_config_draw(cui_ctx *ui, loom_ctx *c) {
     loom_app *app = c->k->app;
     llm_config_state *st = c->state;
     if (!st->was_open && app->settings_open) {
         st->test[0] = 0;
+        st->key_on_open = loom_llm_key()[0] != 0;
         g_probe.result[0] = 0;
     }
     if (app->settings_open) {
@@ -151,12 +168,12 @@ static void llm_config_draw(cui_ctx *ui, loom_ctx *c) {
                     loom_probe_start();
                 if (cui_button(ui, "Done", .size = CUI_SIZE_SM)) {
                     app->settings_open = false;
-                    loom_llm_config_save();
+                    llm_config_saved(c->k, st);
                 }
             }
         }
     }
-    if (st->was_open && !app->settings_open) loom_llm_config_save();
+    if (st->was_open && !app->settings_open) llm_config_saved(c->k, st);
     st->was_open = app->settings_open;
 }
 

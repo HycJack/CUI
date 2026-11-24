@@ -51,6 +51,36 @@ cc -O1 -I . *.c core/*.c infra/*.c plugins/*.c <cui>/build/libcui.a -lwinhttp -l
 Windows: link `user32, gdi32, opengl32, shell32, imm32, dwmapi, comdlg32, ole32`
 as CUI's `cmake/CuiApp.cmake` does, and `winhttp` for the model.
 
+## Chinese, and every other script
+
+CUI embeds Latin faces and nothing else. A character a face does not cover has
+**zero advance**: the text is not drawn as an empty box, it draws as nothing at
+all, which reads like "the field is broken" rather than "the font is missing".
+Typing 中文 into a composer adds the right bytes (that is CUI's text field, and
+it is UTF-8 end to end) and shows nothing but the space and the ASCII after it.
+
+`infra/fonts.c` borrows a face from the system for exactly that reason and
+registers it as a fallback for the four text roles, so a missing glyph is looked
+up in it instead of drawing nothing:
+
+| | |
+|---|---|
+| Windows | `msyh.ttc`, `msyhl.ttc`, `Deng.ttf`, `simhei.ttf`, `simsun.ttc` under `%WINDIR%\Fonts` |
+| macOS | `PingFang.ttc`, `Hiragino Sans GB.ttc`, `Arial Unicode.ttf` |
+| elsewhere | `NotoSansCJK-Regular.ttc`, `NotoSansCJKsc-Regular.otf`, `wqy-microhei.ttc`, `uming.ttc` |
+
+The first one stb can read wins; a `.ttc` collection works because the loader
+takes face 0. `loom_frame` calls it every frame and it returns on a pointer
+compare after the first, per `cui_ctx` — the fallback belongs to one context,
+not to the process, so a second window (or a test harness's second context) gets
+its own. If a script still draws nothing, the Plugins dialog's first page names
+the face it found.
+
+Streaming has one more edge: a piece on the wire can cut a multi byte character
+in half. The engine keeps the bytes, and `llm` hands the renderer only the
+longest complete prefix (`loom_utf8_complete_len`), so a half character waits one
+frame instead of drawing a replacement mark.
+
 ## Layout
 
 | Where | What |
@@ -64,6 +94,7 @@ as CUI's `cmake/CuiApp.cmake` does, and `winhttp` for the model.
 | `infra/json.h`, `.c` | Enough JSON to read a streamed completion and write a config file |
 | `infra/config.h`, `.c` | The model profile: defaults, the file, the environment |
 | `infra/session.h`, `.c` | The engine and everything that outlives one request |
+| `infra/fonts.h`, `.c` | The system face borrowed for the glyphs the embedded ones lack |
 | `infra/stream.h`, `.c` | One request on the wire: the body, the SSE parse, the transport |
 | `infra/worker.h`, `.c` | The thread that owns a request, including its tool rounds |
 | `infra/tools.h`, `.c` | What the model may call on this machine |

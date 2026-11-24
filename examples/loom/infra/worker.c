@@ -134,7 +134,7 @@ bool loom_llm_start(loom_kernel *k, double now) {
     int turn_count = g_engine.turn_count;
     memcpy(turns, g_engine.turns, sizeof turns);
     loom_unlock();
-    loom_job_message(job, "user", "Why do immediate mode toolkits feel so fast? Cite a few sources.");
+    loom_job_message(job, "user", loom_opening_question);
     loom_job_message(job, "assistant", loom_answer_text);
     for (int i = 0; i < turn_count; i++)
         loom_job_message(job, turns[i].mine ? "user" : "assistant", turns[i].text);

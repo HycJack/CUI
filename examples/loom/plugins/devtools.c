@@ -2,6 +2,7 @@
 
 #include "core/chat.h"
 #include "core/kernel.h"
+#include "infra/fonts.h"
 #include "infra/session.h"
 
 #include <stdio.h>
@@ -9,6 +10,8 @@
 typedef struct devtools_state {
     int tab;
 } devtools_state;
+
+LOOM_STATE_FITS(devtools_state);
 
 static void devtools_plugins_page(cui_ctx *ui, loom_ctx *c) {
     loom_kernel *k = c->k;
@@ -31,6 +34,11 @@ static void devtools_plugins_page(cui_ctx *ui, loom_ctx *c) {
                     snprintf(line, sizeof line, "inject: %s", in->plugin->inject);
                     cui_text(ui, line, .size = 11.5f, .color = CUI_COLOR_TEXT_MUTED, .font = CUI_FONT_MONO, .nowrap = true);
                 }
+                if (in->plugin->provides && in->plugin->provides[0]) {
+                    char line[128];
+                    snprintf(line, sizeof line, "provides: %s", in->plugin->provides);
+                    cui_text(ui, line, .size = 11.5f, .color = CUI_COLOR_TEXT_MUTED, .font = CUI_FONT_MONO, .nowrap = true);
+                }
             }
             /* The manager cannot switch itself off: it is in the base bundle,
              * and nothing would be left to switch it back on with. */
@@ -43,6 +51,12 @@ static void devtools_plugins_page(cui_ctx *ui, loom_ctx *c) {
         }
         cui_pop_id(ui);
     }
+    /* The one setting that decides whether Chinese, Japanese and Korean draw at
+     * all: the face borrowed from the system for the glyphs Inter has none of. */
+    const char *face = loom_fonts_face();
+    char face_line[600];   /* a path, plus the label */
+    snprintf(face_line, sizeof face_line, "CJK face: %s", face ? face : "none on this system");
+    cui_text(ui, face_line, .size = 11.5f, .color = CUI_COLOR_TEXT_MUTED, .font = CUI_FONT_MONO, .nowrap = true);
 }
 
 static void devtools_prompt_page(cui_ctx *ui, loom_ctx *c) {

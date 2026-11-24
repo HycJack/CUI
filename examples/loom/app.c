@@ -7,6 +7,7 @@
 #include "app.h"
 #include "core/content.h"
 #include "infra/config.h"
+#include "infra/fonts.h"
 #include "infra/platform.h"
 #include "infra/session.h"
 #include "plugins/plugins.h"
@@ -50,6 +51,11 @@ loom_app *loom_app_state(void) { return &g_loom; }
 void loom_frame(cui_ctx *ui, void *user) {
     loom_app *app = user;
     float vw = cui_viewport_size(ui).x;
+    /* The CJK face is loaded the first time this window draws, and remembered
+     * for the next frames and the next window. Until it is there, characters
+     * the embedded fonts do not cover draw as nothing at all, so this cannot
+     * wait for a menu or a setting. */
+    loom_fonts_install(ui);
     app->narrow = vw < 760;
     if (!app->narrow) app->drawer = false;
     /* A window with room for both sidebars opens with both; a narrow one opens

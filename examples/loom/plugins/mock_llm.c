@@ -9,6 +9,8 @@ typedef struct mock_llm_state {
     int sends;                     /* how many questions it has answered */
 } mock_llm_state;
 
+LOOM_STATE_FITS(mock_llm_state);
+
 static void mock_llm_generate(cui_ctx *ui, loom_ctx *c, void *event) {
     (void)ui;
     (void)c;
@@ -36,6 +38,12 @@ static void mock_llm_send(cui_ctx *ui, loom_ctx *c, void *event) {
 static void mock_llm_apply(loom_ctx *c) {
     loom_add_hook(c, LOOM_HOOK_GENERATE, mock_llm_generate);
     loom_add_hook(c, LOOM_HOOK_SEND, mock_llm_send);
+    /* These two belong to the scripted answer, which draws a tool card that
+     * says it searched: the worker can run neither of them. So they are
+     * contributed only while this plugin is the responder. With a key set the
+     * real model answers, and handing it a name that can only be refused is
+     * worse than handing it nothing. */
+    if (loom_llm_key()[0]) return;
     loom_add_tool(c, "web_search", "Search the web and read the top results.", "");
     loom_add_tool(c, "read_file", "Read a file the user attached.", "");
 }

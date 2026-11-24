@@ -157,13 +157,21 @@ static void conversation_draw(cui_ctx *ui, loom_ctx *c) {
     cui_scroll(ui, .id = "chat", .width = CUI_FILL, .height = CUI_FILL, .fade_edges = true) {
         cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER, .pad_x = app->narrow ? 12 : 24, .pad_y = app->narrow ? 16 : 24) {
             cui_column(ui, .width = CUI_FILL, .max_width = app->narrow ? 0.0f : 760.0f, .gap = 14) {
-                cui_chat_message(ui, "Why do immediate mode toolkits feel so fast? Cite a few sources.", .mine = true);
+                cui_chat_message(ui, loom_opening_question, .mine = true);
                 cui_push_id(ui, "first");
                 answer_block(ui, c, t, false);
                 cui_pop_id(ui);
                 /* Every later turn, in order. The last one is the question
-                 * being asked now, so it is drawn with its answer below. */
-                loom_reply hist;
+                 * being asked now, so it is drawn with its answer below.
+                 *
+                 * Static, not a local: a node paints itself when the frame
+                 * ends, after this function has returned, and text it was
+                 * handed is read back then. A copy on the stack is gone by
+                 * that point, so an older answer painted whatever happened to
+                 * be there — with UTF-8 that is a half character, which reads
+                 * as noise. (CUI copies the text into frame memory now, so a
+                 * local works too; this does not depend on that.) */
+                static loom_reply hist;
                 int turns = loom_generate(ui, c->k, &hist) ? hist.turn_count : 0;
                 for (int i = 0; i + 1 < turns; i++) {
                     cui_push_id_int(ui, 100 + i);
