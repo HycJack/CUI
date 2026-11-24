@@ -1313,6 +1313,13 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     if (!text) text = "";
     if (!id_str) id_str = "markdown";
     int len = o->length > 0 ? o->length : (int)strlen(text);
+    /* The layout, and the paint callbacks behind it, read this text until the
+     * frame ends — after the caller's function has returned. Every other
+     * component copies what it is given; this one keeps a copy in frame memory
+     * so a buffer on the caller's stack is enough. Without it, a paragraph that
+     * came from a local copy painted whatever the stack held by then, which for
+     * UTF-8 is half characters: noise, not text. */
+    text = cui__frame_strdup(ui, text, len);
     cui_id id = cui_make_id(ui, id_str);
 
     md_ctx c;
