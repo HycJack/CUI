@@ -365,6 +365,10 @@ static bool cui__button_impl(cui_ctx *ui, cui_id id, const char *label, const ch
     cui__spring(ui, &st->press, r.pressed ? CUI__PRESS : 1.0f, CUI_SPRING_SNAPPY);
 
     float h = cui__control_height(ui, o->size);
+    /* A caller matching a design it does not own ("this row is 38") has no size
+     * that lands on it; the size still decides the text, the padding and the
+     * glyph, so only the height is replaced. */
+    if (o->height.kind == CUI_SIZE_FIXED && o->height.value > 0) h = o->height.value;
     float fs = o->size == CUI_SIZE_SM ? ui->theme.text_sm : o->size == CUI_SIZE_LG ? ui->theme.text_lg - 1 : ui->theme.text_body;
     float icon_size = o->size == CUI_SIZE_SM ? 14 : o->size == CUI_SIZE_LG ? 18 : 16;
     float pad = o->size == CUI_SIZE_SM ? 11 : o->size == CUI_SIZE_LG ? 18 : 14;
