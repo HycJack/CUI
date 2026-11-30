@@ -234,10 +234,20 @@ typedef struct {
     bool has_sel; cui__tm_pos s0, s1;
     cui_color fg, sel, bar;
     float bar_t; double rows_total;
+    bool tail;                      /* a short buffer sits at the bottom, by the input line */
     cui_id wheel;
 } cui__tm_paint;
 
 static int cui__tm_rows(uint32_t cols, int width_cols) { return cols == 0 ? 1 : (int)((cols + (uint32_t)width_cols - 1) / (uint32_t)width_cols); }
+
+/* How many rows of empty space the output is pushed down by, so that a buffer
+ * shorter than the box sits at its bottom (`.tail`). Zero for a buffer that
+ * fills the box, and for a terminal that draws from the top. */
+static double cui__tm_shift(bool tail, double rows_total, float box_h, float lh) {
+    if (!tail || lh <= 0) return 0;
+    double page = ((double)box_h - 12) / lh;
+    return rows_total < page ? page - rows_total : 0;
+}
 
 /* block elements U+2580..U+2593: half and eighth blocks, and the three shades */
 static void cui__tm_block(cui_ctx *ui, int k, cui_rect c, cui_color col) {
@@ -272,7 +282,12 @@ static void cui__paint_terminal(cui_ctx *ui, cui_node *n, void *data) {
         if (row + rr > want) break;
         row += rr; li++;
     }
-    float y = y0 + (float)(row - p->top) * p->lh;
+    /* A shell prints upward from the prompt: with `.tail` a buffer shorter than
+     * the box starts at the bottom, so the newest line ends beside the input
+     * line instead of a blank half under it. A buffer that fills the box is
+     * unaffected — its view already follows the last row. */
+    double shift = cui__tm_shift(p->tail, p->rows_total, r.h, p->lh);
+    float y = y0 + (float)(row - p->top + shift) * p->lh;
     /* rows show whole: one cut by the top edge is left out, as a terminal does */
     float first_y = y0 + (float)(floor(p->top) - p->top) * p->lh;
     float clip_top = first_y < y0 - 0.5f ? first_y + p->lh : r.y + 3;
@@ -430,7 +445,10 @@ static cui_terminal_result cui__terminal_ex_body(cui_ctx *ui, const char *id_str
     cui__tm_pos at = { 0, 0 };
     bool at_ok = false;
     if (ok && pr.w > 0) {
-        double rr = st->top + (ui->my - pr.y - 6) / lh;
+        /* The same shift the paint uses, so a click lands on the row it points
+         * at: a pointer above the first row of a short buffer names the first
+         * line, not the middle of the empty space. */
+        double rr = st->top + (ui->my - pr.y - 6) / lh - cui__tm_shift(o->tail, rows_total, vh, lh);
         if (rr < 0) rr = 0;
         double row = 0;
         int li = 0;
@@ -529,6 +547,7 @@ static cui_terminal_result cui__terminal_ex_body(cui_ctx *ui, const char *id_str
     p->fg = CUI_C(ui, FOREGROUND);
     p->sel = cui_alpha(cui__emphasis(ui), ui->mode == CUI_THEME_DARK ? 0.3f : 0.18f);
     p->bar = CUI_C(ui, BORDER_STRONG); p->bar_t = vr.hovered || !st->follow ? 1 : 0; p->rows_total = rows_total;
+    p->tail = o->tail;
     p->wheel = wid;
     ui->nodes[v].paint = cui__paint_terminal;
     ui->nodes[v].paint_data = p;
