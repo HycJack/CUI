@@ -913,7 +913,8 @@ static bool cui__composer_send(cui_ctx *ui, cui__cmp_state *st, cui_id sid, bool
     return hit;
 }
 
-/* the text and its toolbar: attach, the model picker, the microphone and send */
+/* the text and its toolbar: attach, the caller's leading control, the model
+ * picker, the microphone and send */
 static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_state *st, char *buf, size_t cap,
                                  const cui_composer_opts *o, float input_h, bool empty, int *result) {
     cui_input_opts io;
@@ -930,7 +931,11 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
     bo.variant = CUI_BUTTON_OUTLINE; bo.size = CUI_SIZE_SM; bo.tooltip = "Attach files";
     if (cui_icon_button_ex(ui, CUI_ICON_PLUS, &bo)) *result |= CUI_COMPOSER_ATTACH;
     ui->nodes[ui->last_node].radius = CUI_CORNERS(ui->theme.radius_surface - 10);   /* concentric with the composer (pad 10) */
-    if (o->models && o->model_count > 0) {
+    /* The caller's leading seat, then the model picker unless it was asked for
+     * at the end of the row: what the leading control says is about the turn,
+     * and the model beside send is the last thing read before the click. */
+    if (o->leading) *result |= o->leading(ui, o->leading_user);
+    if (o->models && o->model_count > 0 && !o->model_trailing) {
         cui_model_picker_opts mo;
         memset(&mo, 0, sizeof mo);
         mo.ghost = true;
@@ -943,6 +948,13 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
         mo.variant = CUI_BUTTON_GHOST; mo.size = CUI_SIZE_SM; mo.tooltip = "Record a voice message";
         if (cui__icon_button_id(ui, ids->mic, CUI_ICON_MIC, &mo)) *result |= CUI_COMPOSER_RECORD;
         ui->nodes[ui->last_node].radius = CUI_CORNERS(ui->theme.radius_surface - 10);
+    }
+    if (o->models && o->model_count > 0 && o->model_trailing) {
+        cui_model_picker_opts mo;
+        memset(&mo, 0, sizeof mo);
+        mo.ghost = true;
+        mo.placement = CUI_PLACE_TOP_END;   /* it opens from the right edge, under the last seat */
+        if (cui_model_picker_ex(ui, "model", o->models, o->model_count, o->model, &mo)) *result |= CUI_COMPOSER_MODEL;
     }
     bool can = o->busy || !empty;
     if (cui__composer_send(ui, st, ids->sid, can, o->busy)) *result |= o->busy ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
