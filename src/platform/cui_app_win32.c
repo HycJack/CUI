@@ -2,6 +2,20 @@
  * OpenGL 3.3 with a GDI software fallback, UTF-16 text input with the IME
  * placed at the caret, clipboard, dark title bars, a title bar drawn by the
  * app (cui_title_bar) and smooth live resizing. */
+/* The headers declare per-monitor DPI and the padded frame border — everything
+ * this backend uses above the oldest system it runs on — only for a target
+ * version at or past Vista, and a MinGW that is told nothing settles on Windows
+ * Server 2003 as soon as the first of its own headers is included. So the
+ * version is named here, before anything else, because a header included first
+ * has already decided. Naming the one the line above promises is what makes the
+ * same source build with both toolchains; MSVC and a build that names its own
+ * are left alone. */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#ifndef WINVER
+#define WINVER _WIN32_WINNT
+#endif
 #include "cui_platform.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
