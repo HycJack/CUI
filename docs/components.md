@@ -88,6 +88,7 @@ cui_button(ui, "Saving", .variant = CUI_BUTTON_PRIMARY, .loading = true);
 |---|---|
 | `variant` | `CUI_BUTTON_SECONDARY` (default), `PRIMARY`, `OUTLINE`, `GHOST`, `DANGER`, `LINK` |
 | `size` | `CUI_SIZE_SM` (30), `CUI_SIZE_MD` (36, default), `CUI_SIZE_LG` (44) |
+| `height` | A height of the caller's own, e.g. `.height = CUI_PX(38)` for a row a design outside this library fixed. The size still decides the text, the padding and the icon, so only the height moves |
 | `icon`, `icon_right` | Any `CUI_ICON_*` |
 | `loading` | Shows a spinner, ignores clicks, keeps the label so nothing jumps |
 | `disabled`, `selected`, `full_width`, `width` | |
