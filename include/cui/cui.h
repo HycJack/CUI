@@ -2664,6 +2664,9 @@ CUI_API bool cui_model_picker_ex(cui_ctx *ui, const char *id, const cui_model *m
  * clear `recording` when the take is sent or thrown away. */
 enum { CUI_COMPOSER_SEND = 1, CUI_COMPOSER_STOP = 2, CUI_COMPOSER_ATTACH = 4, CUI_COMPOSER_REMOVE = 8, CUI_COMPOSER_MODEL = 16,
        CUI_COMPOSER_RECORD = 32, CUI_COMPOSER_CANCEL = 64, CUI_COMPOSER_VOICE = 128 };
+/* A control of your own in the composer's toolbar: draw it and return any
+ * CUI_COMPOSER_* flags you want reported, which the composer adds to its own. */
+typedef int (*cui_composer_control)(cui_ctx *ui, void *user);
 typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
@@ -2681,6 +2684,15 @@ typedef struct cui_composer_opts {
     const float *levels;       /* the microphone's levels while recording (0..1, newest last), drawn as a scrolling voice waveform */
     int level_count;           /* number of `levels` */
     float record_seconds;      /* how long the take is so far, shown beside the recording dot */
+    /* The two seats of the toolbar that belong to the caller. `leading` draws
+     * just after the attach button — where a mode or a permission picker wants
+     * to be, because what it says is about the whole turn rather than about the
+     * text. `model_trailing` moves the model picker to the last seat before
+     * send, which is where a chat window tends to put it: the model is the thing
+     * a person changes between turns, and it reads as part of the send. */
+    cui_composer_control leading;
+    void *leading_user;
+    bool model_trailing;
 } cui_composer_opts;
 CUI_API int cui_chat_composer_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_composer_opts *opts);
 

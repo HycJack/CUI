@@ -2199,6 +2199,22 @@ if (ev & CUI_COMPOSER_REMOVE) remove_file(removed);
 
 The text area grows with its content up to `max_lines`, then scrolls. Enter sends and Shift+Enter starts a new line. Send stays disabled while the draft is empty, and while `busy` it becomes a stop button. The model picker can also be used alone: `cui_model_picker(ui, "model", models, n, &model)`. With `mic` the composer also records voice messages: see [Voice recorder](#voice-recorder).
 
+Two seats in the toolbar belong to the caller. `leading` is a callback that draws a control of your own just after the attach button, where what it says is about the whole turn rather than about the text — a permission level, a mode, a workspace. `model_trailing` moves the model picker to the last seat before send, which is where a chat window tends to keep it: the model is what a person changes between turns, and it reads as part of the send. The callback returns any `CUI_COMPOSER_*` flags it wants reported, and the composer adds them to its own result.
+
+```c
+static int access_seat(cui_ctx *ui, void *user) {
+    static const char *const levels[] = {"Read only", "Workspace write", "Full access"};
+    int *level = user;
+    cui_menu(ui, levels[*level], .icon = CUI_ICON_SHIELD) {
+        for (int i = 0; i < 3; i++)
+            if (cui_menu_item(ui, levels[i], .checked = i == *level)) *level = i;
+    }
+    return 0;
+}
+int ev = cui_chat_composer(ui, "composer", draft, sizeof draft, .models = models, .model_count = n, .model = &model,
+                           .leading = access_seat, .leading_user = &level, .model_trailing = true);
+```
+
 ### Suggestions, response actions and the context meter
 
 Prompt suggestions to start from, the actions under a response, and a ring that shows how full the context is.
