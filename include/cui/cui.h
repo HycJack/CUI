@@ -3865,6 +3865,9 @@ CUI_API void cui_log_view_ex(cui_ctx *ui, const char *id, cui_log_buffer *buf, c
  *     if (r.command) run_command(r.command);                         // echoed for you
  *
  * Long lines wrap. The view follows the newest line until you scroll up.
+ * `.tail` puts a buffer shorter than the box at the bottom, where a shell
+ * keeps it: the newest line ends beside the prompt instead of the whole box
+ * hanging from the top and leaving a blank half under the last line.
  * Drag to select, Ctrl+C copies the selection (or, with none, sets
  * r.interrupt), Ctrl+L clears, Up and Down walk the history and clicking the
  * output puts the keyboard in the input line. Only the rows in view are
@@ -3899,6 +3902,7 @@ typedef struct cui_terminal_opts {
     float size;                /* font size, default 13 */
     const char *prompt;        /* default "$ " */
     bool no_input;             /* output only */
+    bool tail;                 /* output sits at the bottom, next to the input line */
 } cui_terminal_opts;
 typedef struct cui_terminal_result {
     const char *command;       /* the line entered (Enter), already echoed; valid this frame */
