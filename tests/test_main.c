@@ -11564,6 +11564,59 @@ static void test_code_editor_cjk_width(void) {
     cui_destroy(ui);
 }
 
+static void build_ced_cjk_narrow(cui_ctx *ui, void *u) {
+    ced_ctx *c = u;
+    cui_column(ui, .pad = 8) {
+        cui_code_editor(ui, "ed", c->buf, sizeof c->buf, .lang = "text",
+                        .read_only = true, .no_line_numbers = true, .height = 120, .width = CUI_PX(260));
+    }
+}
+
+/* A line wider than the editor must scroll to its painted end: the scrollbar's
+ * range and the window of what is drawn follow the painted width, not the
+ * byte count times one cell — a Chinese line painted about two cells a glyph
+ * used to lose its tail past the last column the window counted. */
+static void test_code_editor_cjk_scroll(void) {
+    printf("code editor: a wide line scrolls to its painted end\n");
+    cui_ctx *ui = new_ctx();
+    cui_font face = cui_font_load_file(ui, "C:/Windows/Fonts/msyh.ttc");
+    if (face < 0) {   /* a machine without a CJK face cannot show this */
+        printf("  skip: no CJK face on this machine\n");
+        cui_destroy(ui);
+        return;
+    }
+    cui_font_add_fallback(ui, CUI_FONT_MONO, face);
+    ced_ctx c = {0};
+    c.lang = "text";
+    ced_text(&c, "\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87"
+                 "\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87"
+                 "\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87"
+                 "\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87");   /* 15 × 中文 */
+    run(ui, build_ced_cjk_narrow, &c, 4);
+    /* hover, then wheel right until the horizontal scroll stops at its range */
+    cui_rect er = rect_of(ui, cui_make_id(ui, "ed"));
+    cui_input_mouse_move(ui, er.x + er.w / 2, er.y + er.h / 2);
+    run(ui, build_ced_cjk_narrow, &c, 1);
+    for (int k = 0; k < 6; k++) {
+        cui_input_scroll(ui, -60, 0);
+        run(ui, build_ced_cjk_narrow, &c, 1);
+    }
+    /* the tail of the line is on screen: glyphs near the editor's right edge */
+    /* the line's end rests fully on screen: glyphs stop short of the clip's
+     * right edge — before the pixel window they ran into it and were cut */
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int any_glyph = 0;
+    float gx_max = -1e9f;
+    for (int v = 0; v < dd->vertex_count; v++)
+        if ((int)dd->vertices[v].mode == CUI_SHADE_TEXT && dd->vertices[v].y > er.y && dd->vertices[v].y < er.y + 40) {
+            any_glyph++;
+            if (dd->vertices[v].x > gx_max) gx_max = dd->vertices[v].x;
+        }
+    CHECK(any_glyph > 0);                            /* the line did not scroll itself out of the window */
+    CHECK(gx_max > er.x + 1 && gx_max < er.x + er.w - 2);   /* ...and its end rests on screen */
+    cui_destroy(ui);
+}
+
 static void test_code_editor(void) {
     printf("code editor: typing, indentation, undo, clipboard, find, brackets, capacity, virtualization\n");
     cui_ctx *ui = new_ctx();
@@ -14245,6 +14298,7 @@ int main(void) {
     test_markdown();
     test_code_editor();
     test_code_editor_cjk_width();
+    test_code_editor_cjk_scroll();
     test_code_editor_indented_text();
     test_diff();
     test_dials();
