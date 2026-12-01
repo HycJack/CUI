@@ -10496,6 +10496,61 @@ static void test_code_editor_indented_text(void) {
     }
 }
 
+static void build_ced_cjk(cui_ctx *ui, void *u) {
+    ced_ctx *c = u;
+    cui_column(ui, .pad = 8) {
+        cui_code_editor(ui, "ed", c->buf, sizeof c->buf, .lang = "c",
+                        .read_only = true, .no_line_numbers = true, .height = 200, .width = CUI_PX(700));
+    }
+}
+
+/* The editor draws each token at the x of its column count times one cell,
+ * but a glyph the embedded mono face does not cover comes from a wider
+ * fallback face: a CJK glyph paints about two cells. A token after one must
+ * start at the painted width, not the column count, or it draws on top of
+ * the wide glyph. */
+static void test_code_editor_cjk_width(void) {
+    printf("code editor: a wide glyph moves the token after it by its painted width\n");
+    cui_ctx *ui = new_ctx();
+    cui_font face = cui_font_load_file(ui, "C:/Windows/Fonts/msyh.ttc");
+    if (face < 0) {   /* a machine without a CJK face cannot show this */
+        printf("  skip: no CJK face on this machine\n");
+        cui_destroy(ui);
+        return;
+    }
+    cui_font_add_fallback(ui, CUI_FONT_MONO, face);
+    ced_ctx c = {0};
+    c.lang = "c";
+    /* high bytes are identifier characters, so the space is what splits the
+     * runs: "ab中文" is one token, "cd" starts a new one */
+    ced_text(&c, "ab\xe4\xb8\xad\xe6\x96\x87" " cd");
+    run(ui, build_ced_cjk, &c, 4);
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    /* one glyph = one quad of four consecutive text vertices; take each
+     * quad's left edge, in draw order */
+    float tx[256];
+    int nv = 0;
+    for (int v = 0; v < dd->vertex_count && nv < 256; v++)
+        if ((int)dd->vertices[v].mode == CUI_SHADE_TEXT && dd->vertices[v].y > 0 && dd->vertices[v].y < 60)
+            tx[nv++] = dd->vertices[v].x;
+    float qx[32];
+    int n = 0;
+    for (int i = 0; i + 3 < nv && n < 32; i += 4) {
+        float left = tx[i];
+        for (int k = 1; k < 4; k++) if (tx[i + k] < left) left = tx[i + k];
+        qx[n++] = left;
+    }
+    /* draw order = token order: a b 中 文 c d, six glyphs, the space paints nothing */
+    CHECK(n == 6);
+    if (n == 6) {
+        float u = qx[1] - qx[0];               /* the mono cell, from two ASCII glyphs */
+        CHECK(u > 1.0f);
+        CHECK(qx[4] - qx[3] > 1.6f * u);       /* `cd` starts past the wide 文, ~2 cells on */
+        CHECK(qx[4] - qx[3] < 3.6f * u);       /* the wide glyph plus the space cell, no more */
+    }
+    cui_destroy(ui);
+}
+
 static void test_code_editor(void) {
     printf("code editor: typing, indentation, undo, clipboard, find, brackets, capacity, virtualization\n");
     cui_ctx *ui = new_ctx();
@@ -12838,6 +12893,7 @@ int main(void) {
     test_hex_view();
     test_markdown();
     test_code_editor();
+    test_code_editor_cjk_width();
     test_code_editor_indented_text();
     test_diff();
     test_dials();
