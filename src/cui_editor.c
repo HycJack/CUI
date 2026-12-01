@@ -109,6 +109,61 @@ static int cui__ed_caret_col(const cui__ed *E, int pos) {
     return cui__ed_col(E->buf, E->ls[line], pos, E->tab);
 }
 
+/* The x of byte b on the line that starts at a, measured, not counted: the
+ * embedded mono face is Latin only, and the fallback that makes CJK appear
+ * paints about two cells, so a counted grid draws the token after a wide
+ * glyph on top of it. The runs between tabs are measured; a tab still jumps
+ * to its column stop, which is what the column system means. `col` is the
+ * column byte a sits at, so a piece cut from the middle of a line keeps the
+ * line's tab stops. */
+static float cui__ed_prefix_x(cui_ctx *ui, float size, float cw, const char *s, int a, int b, int tab, float x0, int col) {
+    float x = x0;
+    int i = a;
+    while (i < b) {
+        if (s[i] == '\t') {
+            int nc = (col / tab + 1) * tab;
+            x += (float)(nc - col) * cw;
+            col = nc;
+            i++;
+            continue;
+        }
+        int j = i;
+        while (j < b && s[j] != '\t') j++;
+        x += cui__text_width(ui, CUI_FONT_MONO, size, s + i, j - i, true);
+        col += cui__ed_col(s, i, j, tab);
+        i = j;
+    }
+    return x;
+}
+
+/* The inverse, for the pointer: the byte whose edge x falls nearest on the
+ * line that starts at a, walked by measured width. */
+static int cui__ed_at_x(cui_ctx *ui, float size, float cw, const char *s, int a, int e, int tab, float x) {
+    float px = 0.0f;
+    int i = a, col = 0, best = a;
+    float best_d = x > 0 ? x : -x;
+    while (i < e) {
+        int j;
+        float adv;
+        if (s[i] == '\t') {
+            int nc = (col / tab + 1) * tab;
+            adv = (float)(nc - col) * cw;
+            col = nc;
+            j = i + 1;
+        } else {
+            j = cui__utf8_next(s, e, i);
+            adv = cui__text_width(ui, CUI_FONT_MONO, size, s + i, j - i, true);
+            col++;
+        }
+        float nx = px + adv;
+        float d = nx > x ? nx - x : x - nx;
+        if (d < best_d) { best_d = d; best = j; }
+        px = nx;
+        i = j;
+    }
+    return best;
+}
+
 /* first character of the line that is not a space or a tab */
 static int cui__ed_first_text(const cui__ed *E, int line) {
     int i = E->ls[line], e = cui__ed_end(E, line);
@@ -379,7 +434,7 @@ typedef struct {
     bool in_block, json, empty, focused, show_line, ro;
     cui__lang lang;
     int tab, cursor, anchor, caret_line, caret_col;
-    int br_line[2], br_col[2];
+    int br_line[2], br_col[2], br_pos[2];
     const char *query; int qn;
     const cui_text_mark *marks; int nmarks;   /* the app's marks that reach the lines in view */
     cui_color mark_colors[7];
@@ -394,20 +449,30 @@ typedef struct {
     int vc0, vc1;               /* columns in view */
 } cui__ed_paint;
 
-/* Draws s[a, b) from column col; tabs expand; only the columns in view. */
-static void cui__ed_run(cui_ctx *ui, const cui__ed_paint *p, const char *s, int a, int b, int col, float x0, float y, cui_color c) {
+/* Draws s[a, b) from column col, whose x the caller already measured; tabs
+ * jump to their column stop and the runs between them are measured. Only the
+ * columns in view are drawn. */
+static void cui__ed_run(cui_ctx *ui, const cui__ed_paint *p, const char *s, int a, int b, int col, float x, float y, cui_color c) {
     int i = a;
     while (i < b && col < p->vc1) {
-        if (s[i] == '\t') { col = (col / p->tab + 1) * p->tab; i++; continue; }
+        if (s[i] == '\t') {
+            int nc = (col / p->tab + 1) * p->tab;
+            x += (float)(nc - col) * p->cw;
+            col = nc;
+            i++;
+            continue;
+        }
         int j = i, cj = col;
         while (j < b && s[j] != '\t') { if (((unsigned char)s[j] & 0xC0) != 0x80) cj++; j++; }
         if (cj > p->vc0) {
             int i2 = i, c2 = col;
             while (c2 < p->vc0 && i2 < j) { i2 = cui__utf8_next(s, j, i2); c2++; }
+            float x2 = x + (i2 > i ? cui__text_width(ui, CUI_FONT_MONO, p->size, s + i, i2 - i, true) : 0.0f);
             int j2 = i2, c3 = c2;
             while (j2 < j && c3 < p->vc1) { j2 = cui__utf8_next(s, j, j2); c3++; }
-            if (j2 > i2) cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x0 + (float)c2 * p->cw, y, c, s + i2, j2 - i2, true);
+            if (j2 > i2) cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x2, y, c, s + i2, j2 - i2, true);
         }
+        x += cui__text_width(ui, CUI_FONT_MONO, p->size, s + i, j - i, true);
         col = cj;
         i = j;
     }
@@ -472,7 +537,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         /* selection */
         if (s1 > s0 && s1 > als && s0 <= ale) {
             int a = CUI_MAX(s0, als) - p->base, b = CUI_MIN(s1, ale) - p->base;
-            float xa = (float)cui__ed_col(s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, b, p->tab) * p->cw;
+            float xa = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, a, p->tab, x0, 0) - x0;
+            float xb = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, b, p->tab, x0, 0) - x0;
             if (s1 > ale) xb += p->cw * 0.6f;   /* the newline is selected too */
             cui_draw_rect(ui, (cui_rect){ x0 + xa, y, xb - xa, p->lh }, CUI_CORNERS(2), p->sel);
         }
@@ -482,7 +548,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
             if (mk->start > ale) break;
             if (mk->end <= als && !(mk->end == mk->start && mk->start == als)) continue;
             int a = CUI_MAX(mk->start, als) - p->base, b = CUI_MIN(mk->end, ale) - p->base;
-            float xa = (float)cui__ed_col(s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, b, p->tab) * p->cw;
+            float xa = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, a, p->tab, x0, 0) - x0;
+            float xb = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, b, p->tab, x0, 0) - x0;
             if (xb - xa < 2) { xa -= 1; xb = xa + 2; }   /* an empty match shows as a bar */
             cui_draw_rect(ui, (cui_rect){ x0 + xa, y + 1, xb - xa, p->lh - 2 }, CUI_CORNERS(2), p->mark_colors[CUI_CLAMP(mk->color, 0, 6)]);
         }
@@ -490,14 +557,15 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         if (p->qn > 0) {
             for (int i = ls; i + p->qn <= le; i++) {
                 if (!cui__ed_hit(s, le, i, p->query, p->qn)) continue;
-                float xa = (float)cui__ed_col(s, ls, i, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, i + p->qn, p->tab) * p->cw;
+                float xa = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, i, p->tab, x0, 0) - x0;
+                float xb = cui__ed_prefix_x(ui, p->size, p->cw, s, ls, i + p->qn, p->tab, x0, 0) - x0;
                 cui_draw_rect_border(ui, (cui_rect){ x0 + xa - 1, y + 1, xb - xa + 2, p->lh - 2 }, CUI_CORNERS(3), p->match, p->match_edge, 1);
             }
         }
         /* the bracket pair */
         for (int m = 0; m < 2; m++)
             if (p->br_line[m] == line)
-                cui_draw_rect_border(ui, (cui_rect){ x0 + (float)p->br_col[m] * p->cw - 0.5f, y + 2, p->cw + 1, p->lh - 4 }, CUI_CORNERS(3),
+                cui_draw_rect_border(ui, (cui_rect){ x0 + cui__ed_prefix_x(ui, p->size, p->cw, s, ls, p->br_pos[m], p->tab, x0, 0) - x0 - 0.5f, y + 2, p->cw + 1, p->lh - 4 }, CUI_CORNERS(3),
                                      p->brk, p->brk_edge, 1);
         /* text: tokenized up to the last column in view */
         int stop = cui__ed_at_col(s, ls, le, (float)p->vc1 + 1, p->tab);
@@ -507,15 +575,18 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         bool was_block = block;
         int nt = cui__tokenize(&p->lang, p->json, s + ls, nn, &block, toks, tok_cap);
         int pos = ls, col = 0;
+        float tx = x0;   /* the measured x of column `col`: tokens tile the line, so it advances token by token */
         for (int t = 0; t < nt; t++) {
             int a = ls + toks[t].start, b = a + toks[t].len;
+            if (a > pos) tx = cui__ed_prefix_x(ui, p->size, p->cw, s, pos, a, p->tab, tx, col);
             col = cui__ed_adv(s, pos, a, p->tab, col);
             int ca = col;
             col = cui__ed_adv(s, a, b, p->tab, col);
             pos = b;
             if (ca >= p->vc1) break;
             /* A plain-text token may start with whitespace and still contain text. */
-            cui__ed_run(ui, p, s, a, b, ca, x0, y + ty, p->colors[toks[t].kind]);
+            cui__ed_run(ui, p, s, a, b, ca, tx, y + ty, p->colors[toks[t].kind]);
+            if (b > a) tx = cui__ed_prefix_x(ui, p->size, p->cw, s, a, b, p->tab, tx, ca);
         }
         /* a block comment opened past the columns in view still carries on */
         if (stop < le && p->lang.block_comments) block = cui__ed_scan_line(&p->lang, s, ls, le, was_block);
@@ -528,7 +599,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
         float a = (blink > 0.35f || p->caret_phase < 0.5) ? 1.0f : 0.0f;
         float y = r.y + CUI__ED_INSET + (float)((double)p->caret_line * p->lh - p->sy);
-        float cx = x0 + (float)p->caret_col * p->cw;
+        float cx = cui__ed_prefix_x(ui, p->size, p->cw, p->text, p->ls[p->caret_line - p->first] - p->base,
+                                    p->cursor - p->base, p->tab, x0, 0);
         cui_draw_rect(ui, (cui_rect){ roundf(cx * ui->scale) / ui->scale - 0.75f, y + ty, 1.5f, fh }, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
     }
     cui_pop_clip(ui);
@@ -674,8 +746,9 @@ static void cui__edf_bar_keys(cui__edf *f) {
 }
 
 /* a press: on a scrollbar it grabs the thumb; in the gutter it selects lines; in the code it
- * places the caret, and a double or triple click selects a word or a line */
-static void cui__edf_press(cui__edf *f, int line, float col) {
+ * places the caret, and a double or triple click selects a word or a line.
+ * `dx` is the pointer's offset from column 0 of the line, in measured pixels. */
+static void cui__edf_press(cui__edf *f, int line, float dx) {
     cui__ed *E = f->E;
     cui__ed_state *st = E->st;
     cui_edit_state *e = &st->ed;
@@ -698,7 +771,9 @@ static void cui__edf_press(cui__edf *f, int line, float col) {
         }
         return;
     }
-    int pos = cui__ed_pos(E, line, ui->mx < f->gx ? 0 : col);
+    int line_c = CUI_CLAMP(line, 0, E->nl - 1);
+    int pos = ui->mx < f->gx ? E->ls[line_c]
+                             : cui__ed_at_x(ui, f->size, f->cw, E->buf, E->ls[line_c], cui__ed_end(E, line_c), E->tab, dx);
     int clicks = ui->click_count;
     st->drag = ui->mx < f->gx ? 3 : clicks >= 3 ? 3 : clicks == 2 ? 2 : 1;
     if (st->drag == 1) {
@@ -759,8 +834,9 @@ static void cui__edf_drag_select(cui__edf *f) {
     float y0 = br.y + CUI__ED_INSET - (float)st->sy;
     float x0 = gx + CUI__ED_GAP - st->sx;
     int line = (int)floor(((double)ui->my - y0) / lh);
-    float col = (ui->mx - x0) / cw;
-    int pos = cui__ed_pos(E, line, st->drag == 3 ? 0 : col);
+    int line_c = CUI_CLAMP(line, 0, E->nl - 1);
+    int pos = st->drag == 3 ? E->ls[line_c]
+                            : cui__ed_at_x(ui, f->size, f->cw, E->buf, E->ls[line_c], cui__ed_end(E, line_c), E->tab, ui->mx - x0);
     if (line < 0) pos = 0;
     if (line >= E->nl) pos = E->len;
     int prev = e->cursor;
@@ -789,8 +865,7 @@ static void cui__edf_pointer(cui__edf *f) {
     if (f->lr.hovered) cui__set_cursor(ui, (f->over_vbar || f->over_hbar || ui->mx < f->gx) ? CUI_CURSOR_ARROW : CUI_CURSOR_TEXT);
     if (f->known) {
         int line = (int)floor(((double)ui->my - y0) / f->lh);
-        float col = (ui->mx - x0) / f->cw;
-        if (f->lr.hovered && ui->mpressed[0]) cui__edf_press(f, line, col);
+        if (f->lr.hovered && ui->mpressed[0]) cui__edf_press(f, line, ui->mx - x0);
         if (st->bar_drag && f->lr.active && ui->mdown[0]) cui__edf_bar_drag(f);
         if (st->drag && f->lr.active && ui->mdown[0] && !ui->mpressed[0]) cui__edf_drag_select(f);
     }
@@ -1083,7 +1158,8 @@ static void cui__edf_follow_caret(cui__edf *f) {
         }
         else if (cy < st->sy) st->sy = cy;
         else if (cy + lh > st->sy + view_h) st->sy = cy + lh - view_h;
-        float cx = (float)f->caret_col * cw, margin = CUI_MIN(cw * 4, code_w * 0.25f);
+        float cx = cui__ed_prefix_x(E->ui, f->size, cw, E->buf, E->ls[f->caret_line], e->cursor, E->tab, 0.0f, 0);
+        float margin = CUI_MIN(cw * 4, code_w * 0.25f);
         if (cx < st->sx + margin) st->sx = cx - margin;
         if (cx > st->sx + code_w - margin) st->sx = cx - code_w + margin;
         if (E->center && (cx < st->sx || cx > st->sx + code_w)) st->sx = cx - code_w * 0.5f;
@@ -1144,6 +1220,7 @@ static void cui__edf_build_lines(cui__edf *f, const cui__lang *L, bool json, boo
             for (int m = 0; m < 2; m++) {
                 p->br_line[m] = cui__ed_line_of(E, pos[m]);
                 p->br_col[m] = cui__ed_col(E->buf, E->ls[p->br_line[m]], pos[m], E->tab);
+                p->br_pos[m] = pos[m] - p->base;   /* in text, for the measured x */
             }
         }
     }
