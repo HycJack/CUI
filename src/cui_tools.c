@@ -503,10 +503,24 @@ void cui_log_appendv(cui_log_buffer *b, cui_log_level level, const char *fmt, va
     va_copy(aq, ap);
     int n = vsnprintf(line, sizeof line, fmt, aq);
     va_end(aq);
-    if (n < 0) return;
-    if ((size_t)n < sizeof line) { cui_log_append_text(b, level, b->now, line, n); return; }
-    /* long lines are formatted straight into the ring, cut to fit */
-    uint32_t len = (uint32_t)n > b->text_cap - 1 ? b->text_cap - 1 : (uint32_t)n;
+    /* A negative count is a broken format — or, on an msvcrt toolchain that
+     * never adopted C99, the way truncation is reported; the two are told
+     * apart by measuring, which the C99 return already gave for free. */
+    int full = n;
+    if (n < 0) {
+        va_copy(aq, ap);
+#ifdef _WIN32
+        full = _vscprintf(fmt, aq);
+#else
+        full = vsnprintf(NULL, 0, fmt, aq);
+#endif
+        va_end(aq);
+        if (full < 0) return;   /* the format itself is broken: nothing to store */
+    }
+    if ((size_t)full < sizeof line) { cui_log_append_text(b, level, b->now, line, full); return; }
+    /* long lines are formatted straight into the ring, cut to fit; commit
+     * writes the terminator the truncated write may have left off */
+    uint32_t len = (uint32_t)full > b->text_cap - 1 ? b->text_cap - 1 : (uint32_t)full;
     uint32_t off = cui__log_reserve(b, len);
     va_copy(aq, ap);
     vsnprintf(b->text + off, (size_t)len + 1, fmt, aq);
