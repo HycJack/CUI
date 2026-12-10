@@ -27,9 +27,6 @@ cui_example(assistant_plugins assistant_plugins.c)
 if(WIN32)
     target_link_libraries(assistant_plugins PRIVATE winhttp)
 endif()
-# the same program split into a project: core/ is the plugin system, plugins/
-# one file per module, infra/ everything that is not the UI
-add_subdirectory(loom)
 cui_example(todo todo.c)
 cui_example(caffeine caffeine.c)
 cui_example(titlebar titlebar.c)

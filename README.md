@@ -256,7 +256,6 @@ Complete apps in [`examples/`](examples), each a single C file. They run in the 
 | [`mindmap`](examples/mindmap.c) | Mind map on a board: ideas holding notes, lists, pictures and video links, lines pulled from handles, styled and labelled, a context menu and a panel for what is selected |
 | [`assistant`](examples/assistant.c) | AI assistant: reasoning, tool calls, sources, plan, composer with a model picker |
 | [`assistant_plugins`](examples/assistant_plugins.c) | The same assistant, assembled from plugins: a kernel, slots, a request waterfall, a real streamed model through an OpenAI compatible endpoint, sidebars that collapse to a rail and dock panes contributed by plugins, and a manager that switches any part off |
-| [`loom`](examples/loom) | The same program as a project: `core/` the plugin system, `infra/` the request, the stream and the config file, one file per plugin, and `app.c` as the composition root that hands the kernel its bundle |
 | [`tracker`](examples/tracker.c) | Issue tracker: grouped list, custom status glyphs, detail pane, activity |
 | [`music`](examples/music.c) | Music player: cover art drawn on a canvas, track list, transport bar |
 | [`finance`](examples/finance.c) | Personal finance: top navigation, charts, painted card, budgets, goals |

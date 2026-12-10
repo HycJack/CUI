@@ -2672,6 +2672,11 @@ typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
     bool busy;                 /* a reply is being generated: the send button becomes stop and Enter does not send */
+    /* ... unless this is set: then Enter reports CUI_COMPOSER_SEND while busy
+     * (and an empty box still does not), for a window that queues what is typed
+     * during an answer instead of refusing it. The button is stop either way:
+     * there is one button, and the thing it can do right now is stop. */
+    bool queue_busy;
     const char *const *attachments;   /* names of the attached files, shown as chips above the text, each with an x */
     int attachment_count;      /* number of `attachments` */
     int *removed;              /* set to the index of the attachment whose x was clicked (with `CUI_COMPOSER_REMOVE`) */

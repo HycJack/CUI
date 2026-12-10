@@ -1018,7 +1018,10 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     /* Enter sends; Shift+Enter is a new line */
     if (ui->focus == ids.fid && cui_key_pressed(ui, CUI_KEY_ENTER) && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_CTRL | CUI_MOD_SUPER))) {
         ui->kpressed[CUI_KEY_ENTER] = 0;
-        if (!empty && !o->busy) result |= CUI_COMPOSER_SEND;
+        /* A window that queues takes the words while an answer arrives, so it
+         * asks for the flag even when the button is stop. The button is one, and
+         * what it can do while busy is stop: nothing else changes. */
+        if (!empty && (!o->busy || o->queue_busy)) result |= CUI_COMPOSER_SEND;
     }
     cui__tween(ui, &st->focus, ui->focus == ids.fid ? 1.0f : 0.0f, CUI__T_FOCUS);
     int box = cui__node_new(ui, ids.id);
