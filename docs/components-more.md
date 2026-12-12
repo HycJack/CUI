@@ -1025,6 +1025,24 @@ Long lines wrap at the panel width. Each line keeps its count of characters, so 
 
 Drag over the output to select, and press Ctrl+C (Cmd+C on macOS) to copy it without the color codes. With nothing selected, Ctrl+C clears the input, prints `^C` and sets `interrupt`. Ctrl+L clears the screen, Up and Down walk back through the last 32 commands, and clicking the output puts the caret at the prompt. `.no_input = true` leaves just the output. `.size` sets the text size (13 by default) and a `.height` of -1 fills the parent. `.tail = true` keeps a short buffer at the bottom of the box, its last line next to the input line, the way a shell prints upward from the prompt; without it the rows start at the top and the box below them is empty.
 
+For a program that paints the whole screen — a shell with `vim`, `top` or `less` — the line buffer is not enough, because cursor movement, erasing and scroll regions address cells rather than bytes. `cui_vt` is the emulator: a bounded cell grid (240 columns, 100 rows, 500 lines of scrollback) with a VT100/xterm parser.
+
+```c
+cui_vt *vt = cui_vt_create(80, 24);
+for (;;) {
+    int n = read(pty, buf, sizeof buf);
+    if (n > 0) cui_vt_write(vt, buf, n);                    /* raw bytes, escapes and all */
+    int rn = cui_vt_read_reply(vt, reply, sizeof reply);     /* DSR/DA answers */
+    if (rn) write(pty, reply, rn);
+    cui_vt_result r = cui_vt_view(ui, "term", vt, NULL);     /* resizes the grid to the box */
+    if (r.resized) resize_pty(r.cols, r.rows);
+    cui_vt_key_result k = cui_vt_key(vt, key, mods, down);
+    if (k.consumed && k.len) write(pty, k.bytes, k.len);
+}
+```
+
+Text placement, `A/B/C/D`, `H/f`, `G`, `d`, `J`, `K`, `L/M`, `P/@/X`, scroll regions (`r`, `S/T`), SGR (16/256/24-bit, bold, dim, italic, underline, inverse), `?25` cursor visibility, `?7` autowrap, `?47/?1047/?1049` alternate screen, `?2004` bracketed paste and OSC titles are read. Wide CJK characters take two cells, combining marks join the cell before the cursor, and a split UTF-8 sequence is held until it is whole. The view blinks a beam cursor while focused, the wheel walks the scrollback, and dragging selects; `cui_vt_selection_text` copies without colors. Memory is allocated once per `cui_vt_create` (about 3 MB at the default limits, plus the alternate screen), never per byte.
+
 ### Hex viewer
 
 The bytes of a file or of memory in hex and ASCII, for binary tools, emulators and debuggers.

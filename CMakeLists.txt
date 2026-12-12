@@ -86,6 +86,7 @@ set(CUI_CORE_SOURCES
     src/cui_creative.c
     src/cui_files.c
     src/cui_terminal.c
+    src/cui_vt.c
     src/cui_emoji.c
     src/render/cui_render_sw.c
     src/render/cui_render_gl.c)

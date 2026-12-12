@@ -3951,6 +3951,66 @@ typedef struct cui_terminal_result {
 } cui_terminal_result;
 CUI_API cui_terminal_result cui_terminal_ex(cui_ctx *ui, const char *id, cui_terminal_buffer *t, const cui_terminal_opts *opts);
 
+/* ---- Raw VT terminal ----
+ * A cell grid with a VT100/xterm parser, for programs that paint with cursor
+ * movement, erasing and scroll regions: a shell, vim, top, less. The line-mode
+ * cui_terminal above stays for logs and one-line prompts; this one is the
+ * emulator. Memory is bounded at 240 columns, 100 rows and 500 lines of
+ * scrollback, allocated once per create.
+ *
+ *     cui_vt *vt = cui_vt_create(80, 24);
+ *     cui_vt_write(vt, output, n);              // as the pty gives it to you
+ *     cui_vt_result r = cui_vt_view(ui, "term", vt, NULL);
+ *     char reply[64]; int rn = cui_vt_read_reply(vt, reply, sizeof reply);
+ *     if (rn) pty_write(reply, rn);             // DSR and DA answers
+ *
+ * The grid owns no thread and no fd: feed it bytes on the UI thread, and send
+ * what cui_vt_key returns to the pty. Clicking focuses it; the wheel walks the
+ * scrollback; drag selects, cui_vt_selection_text copies. */
+typedef struct cui_vt cui_vt;
+CUI_API cui_vt *cui_vt_create(int cols, int rows);
+CUI_API void cui_vt_destroy(cui_vt *vt);
+CUI_API void cui_vt_write(cui_vt *vt, const char *data, int len);   /* len -1: up to the terminator */
+CUI_API void cui_vt_resize(cui_vt *vt, int cols, int rows);
+CUI_API void cui_vt_reset(cui_vt *vt);
+CUI_API int cui_vt_cols(const cui_vt *vt);
+CUI_API int cui_vt_rows(const cui_vt *vt);
+CUI_API int cui_vt_line(const cui_vt *vt, int row, char *out, int cap);   /* visible text of one screen row */
+CUI_API void cui_vt_cursor(const cui_vt *vt, int *col, int *row);
+CUI_API bool cui_vt_bracketed_paste(const cui_vt *vt);
+CUI_API const char *cui_vt_title(const cui_vt *vt);
+CUI_API int cui_vt_read_reply(cui_vt *vt, char *out, int cap);   /* answers to DSR/DA, then empty */
+CUI_API int cui_vt_selection_text(const cui_vt *vt, char *out, int cap);   /* returns bytes written */
+CUI_API void cui_vt_clear_selection(cui_vt *vt);
+
+typedef struct cui_vt_opts {
+    int _;
+    cui_size width;            /* default fill */
+    float height;              /* default fill; positive is points */
+    float size;                /* font size, default 13 */
+    bool no_input;             /* draw only: no focus, click or selection */
+} cui_vt_opts;
+typedef struct cui_vt_result {
+    cui_id id;
+    cui_rect rect;
+    bool clicked;
+    bool resized;              /* the box fits a different grid; vt is already resized */
+    bool bell;
+    int cols, rows;            /* the grid after this frame */
+} cui_vt_result;
+CUI_API cui_vt_result cui_vt_view(cui_ctx *ui, const char *id, cui_vt *vt, const cui_vt_opts *opts);
+
+/* Translate one key to the bytes a pty expects. Text keys (letters, digits,
+ * punctuation, Space) are left to the host's TEXT event so they are not sent
+ * twice; Ctrl combinations, arrows, function keys and the rest are consumed.
+ * A key-up is consumed too, with no bytes, so no legacy widget also acts. */
+typedef struct cui_vt_key_result {
+    bool consumed;
+    char bytes[32];
+    int len;
+} cui_vt_key_result;
+CUI_API cui_vt_key_result cui_vt_key(cui_vt *vt, cui_key key, int mods, bool down);
+
 /* ---- Emoji ----
  * Color emoji come from an emoji font: the system's (cui_emoji_font_load_system, which
  * the picker calls by itself when nothing is loaded) or one the app ships. Bitmap color
