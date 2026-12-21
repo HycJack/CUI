@@ -1,0 +1,31 @@
+import "oaidl.idl";
+import "ocidl.idl";
+
+[
+    uuid(A3F5B2C2-7D4E-4A9B-9C2D-6E1F0B3A5C7D),
+    version(1.0),
+    helpstring("GeoBoard Type Library")
+]
+library GeoBoardLib
+{
+    importlib("stdole2.tlb");
+
+    [
+        uuid(A3F5B2C3-7D4E-4A9B-9C2D-6E1F0B3A5C7D),
+        helpstring("GeoBoard")
+    ]
+    dispinterface IGeoBoard
+    {
+        properties:
+        methods:
+    };
+
+    [
+        uuid(A3F5B2C1-7D4E-4A9B-9C2D-6E1F0B3A5C7D),
+        helpstring("A geometry board you can drag inside a slide")
+    ]
+    coclass GeoBoard
+    {
+        [default] dispinterface IGeoBoard;
+    };
+};

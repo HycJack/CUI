@@ -254,6 +254,7 @@ Complete apps in [`examples/`](examples), each a single C file. They run in the 
 | [`todo`](examples/todo.c) | The app the [tutorial](docs/tutorial.md) builds: a list, a filter, a dialog, saving to a file |
 | [`caffeine`](examples/caffeine.c) | The instruments together: a dot-matrix chart with annotations, cups you drag on a time axis, readouts and a dot-matrix verdict |
 | [`mindmap`](examples/mindmap.c) | Mind map on a board: ideas holding notes, lists, pictures and video links, lines pulled from handles, styled and labelled, a context menu and a panel for what is selected |
+| [`geo`](examples/geo.c) | A geometry board prototype in the manner of GeoGebra: points, segments, lines and circles on a panning, zooming canvas, intersection points that follow a dragged parent, an algebra list and a properties panel. [`geo-ctl`](geo-ctl/README.md) puts the same construction in a PowerPoint slide as an ActiveX control |
 | [`assistant`](examples/assistant.c) | AI assistant: reasoning, tool calls, sources, plan, composer with a model picker |
 | [`assistant_plugins`](examples/assistant_plugins.c) | The same assistant, assembled from plugins: a kernel, slots, a request waterfall, a real streamed model through an OpenAI compatible endpoint, sidebars that collapse to a rail and dock panes contributed by plugins, and a manager that switches any part off |
 | [`tracker`](examples/tracker.c) | Issue tracker: grouped list, custom status glyphs, detail pane, activity |
