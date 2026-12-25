@@ -1,6 +1,7 @@
 #include <cui/cui.h>
 #include <cui/cui_render.h>
 #include <stdio.h>
+#include <string.h>
 
 static int checks, failed;
 #define CHECK(condition) do { checks++; if (!(condition)) { failed++; \
@@ -253,6 +254,149 @@ static void test_cursor(cui_ctx *ui) {
     cui_set_platform(ui, NULL);
 }
 
+typedef struct {
+    int count;
+    bool consume;
+    char last[320];
+} text_observer;
+
+static bool observe_text(cui_ctx *ui, const cui_input_event *event, void *user) {
+    (void)ui;
+    text_observer *o = user;
+    if (event->kind != CUI_INPUT_TEXT) return false;
+    o->count++;
+    if (event->text) {
+        size_t n = strlen(event->text);
+        if (n >= sizeof o->last) n = sizeof o->last - 1;
+        memcpy(o->last, event->text, n);
+        o->last[n] = 0;
+    } else {
+        o->last[0] = 0;
+    }
+    return o->consume;
+}
+
+static void test_text_control_filtering(cui_ctx *ui) {
+    text_observer o = {0};
+    /* Settle any pending animation/redraw before testing idle control chars. */
+    for (int i = 0; i < 6; i++) {
+        cui_begin_frame(ui, 1.0f / 60);
+        cui_end_frame(ui);
+    }
+    CHECK(!cui_needs_redraw(ui));
+
+    cui_set_input_hook(ui, observe_text, &o);
+    /* Control-only and empty strings must not invoke the hook or poke redraw. */
+    static const char *const ignored[] = { "", "\r", "\n", "\t", "\b", "\x1b", "\x7f", "\x01\x1f\r\n" };
+    for (size_t i = 0; i < sizeof ignored / sizeof ignored[0]; i++) {
+        o.consume = false;
+        cui_input_text(ui, ignored[i]);
+        o.consume = true;
+        cui_input_text(ui, ignored[i]);
+    }
+    cui_input_text(ui, NULL);
+    CHECK(o.count == 0);
+    CHECK(!cui_needs_redraw(ui));
+
+    /* Mixed strings deliver filtered UTF-8 text to the hook, with control chars stripped. */
+    o.consume = true;
+    cui_input_text(ui, "a\rb\tc\x7f");
+    CHECK(o.count == 1 && strcmp(o.last, "abc") == 0);
+    cui_input_text(ui, "\x1b" "\xc3\xa9" "\n" "\xd8\xb3");
+    CHECK(o.count == 2 && strcmp(o.last, "\xc3\xa9" "\xd8\xb3") == 0);
+
+    /* Every byte above 127 arrives unchanged: C1 controls, invalid UTF-8, and a character
+     * split across two calls. */
+    static const char *const kept[] = { "\xc2\x85" "x", "\xff\xfe" "x", "\xe2\x82", "\xac" };
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        o.count = 0;
+        cui_input_text(ui, kept[i]);
+        CHECK(o.count == 1 && strcmp(o.last, kept[i]) == 0);
+    }
+    o.count = 2;
+
+    /* 255 bytes, the most a text field takes in one frame, and one more: the hook gets both whole. */
+    char mix_255[260];
+    mix_255[0] = '\r';
+    memset(mix_255 + 1, 'a', 255);
+    mix_255[256] = '\n';
+    mix_255[257] = 0;
+    cui_input_text(ui, mix_255);
+    CHECK(o.count == 3 && strlen(o.last) == 255 && o.last[0] == 'a' && o.last[254] == 'a');
+
+    char mix_256[260];
+    mix_256[0] = '\r';
+    memset(mix_256 + 1, 'b', 256);
+    mix_256[257] = '\n';
+    mix_256[258] = 0;
+    cui_input_text(ui, mix_256);
+    CHECK(o.count == 4 && strlen(o.last) == 256 && o.last[0] == 'b' && o.last[255] == 'b');
+
+    /* Strings longer than ui->text_in (256 bytes) reach the hook intact (fast and filtered paths). */
+    char long_clean[301];
+    memset(long_clean, 'y', 300);
+    long_clean[300] = 0;
+    cui_input_text(ui, long_clean);
+    CHECK(o.count == 5 && strlen(o.last) == 300 && o.last[0] == 'y' && o.last[299] == 'y');
+
+    char long_mixed[310];
+    size_t pos = 0;
+    for (int i = 0; i < 300; i++) {
+        if (i % 60 == 0) long_mixed[pos++] = '\r';
+        long_mixed[pos++] = 'x';
+    }
+    long_mixed[pos] = 0;
+    cui_input_text(ui, long_mixed);
+    CHECK(o.count == 6 && strlen(o.last) == 300 && o.last[0] == 'x' && o.last[299] == 'x');
+
+    /* Non-consuming hook with oversized clean and mixed strings drops text_in safely without redraw poke. */
+    for (int i = 0; i < 6; i++) {
+        cui_begin_frame(ui, 1.0f / 60);
+        cui_end_frame(ui);
+    }
+    CHECK(!cui_needs_redraw(ui));
+    o.consume = false;
+    cui_input_text(ui, long_clean);
+    CHECK(o.count == 7 && strlen(o.last) == 300 && !cui_needs_redraw(ui));
+    cui_input_text(ui, long_mixed);
+    CHECK(o.count == 8 && strlen(o.last) == 300 && !cui_needs_redraw(ui));
+
+    /* Non-consuming hook lets filtered text flow into a focused text field; consuming stops it. */
+    char buf[300] = "";
+    const cui_input_opts input_opts = { .autofocus = true };
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_input_ex(ui, "filter_test", buf, sizeof buf, &input_opts);
+    cui_end_frame(ui);
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_input_ex(ui, "filter_test", buf, sizeof buf, &input_opts);
+    cui_end_frame(ui);
+
+    o.consume = false;
+    cui_input_text(ui, "h\ri\x7f");
+    CHECK(o.count == 9 && strcmp(o.last, "hi") == 0);
+    o.consume = true;
+    cui_input_text(ui, "n\ro");
+    CHECK(o.count == 10 && strcmp(o.last, "no") == 0);
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_input_ex(ui, "filter_test", buf, sizeof buf, &input_opts);
+    cui_end_frame(ui);
+    CHECK(strcmp(buf, "hi") == 0);
+
+    /* Unregister hook and verify oversized legacy input drops safely without corrupting buf. */
+    cui_set_input_hook(ui, NULL, NULL);
+    cui_input_text(ui, long_mixed);
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_input_ex(ui, "filter_test", buf, sizeof buf, &input_opts);
+    cui_end_frame(ui);
+    CHECK(strcmp(buf, "hi") == 0);
+    /* Only the kept bytes count toward the 255 that fit in one frame. */
+    cui_input_text(ui, mix_255);
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_input_ex(ui, "filter_test", buf, sizeof buf, &input_opts);
+    cui_end_frame(ui);
+    CHECK(strlen(buf) == 257 && buf[2] == 'a' && buf[256] == 'a');
+}
+
 int main(void) {
     cui_sw_renderer *sw = cui_sw_create();
     cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(sw) });
@@ -263,6 +407,7 @@ int main(void) {
     test_cursor(ui);
     test_ctrl_tab_release(ui);
     test_modal_canvas_with_popovers(ui);
+    test_text_control_filtering(ui);
     cui_destroy(ui);
     cui_sw_destroy(sw);
     printf("%d component input checks, %d failed\n", checks, failed);

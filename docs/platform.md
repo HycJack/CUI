@@ -22,6 +22,19 @@ On Windows, `cui_app_file_dialog` with `CUI_FILE_FOLDER` works from either a sin
 
 `-DCUI_PLATFORM=sdl3` builds the window on SDL 3.2 or newer (`src/platform/cui_app_sdl3.c`, ported from the SDL2 one), found with `find_package(SDL3 CONFIG)`: point `CMAKE_PREFIX_PATH` at an SDL3 that is not installed system-wide. Over the SDL2 backend it keeps the UI's size in points when the desktop is scaled (SDL3 counts window sizes in pixels on Windows and X11, and gives the 150% apart), draws in software at the display's own pixels, follows the system's light or dark setting and its changes, draws while the user drags a window's edge on Windows and macOS, and hands files dropped together to the app in one drop, where they were dropped. Window positions are as SDL3 gives them: none on Wayland. On X11 the window's `WM_CLASS` class is the app ID and its instance part the program's name.
 
+## Fullscreen
+
+[`cui_app_fullscreen`](apps.md#fullscreen) makes a window without a frame that covers its display. No backend switches the display's mode.
+
+| System | What to know |
+|---|---|
+| Windows | Takes effect at once, and follows a change of resolution or scale. |
+| macOS | The system's own fullscreen, in a Space of its own, with its animation; `cui_app_window_state` gives the new state as soon as the change starts. The system does not minimize a fullscreen window. |
+| Linux, X11 | The window manager carries it out. Without a window manager, or with one that does not list `_NET_WM_STATE_FULLSCREEN`, nothing happens. |
+| Linux, Wayland | The compositor carries it out, on the display it chooses, normally the one the window is on. |
+| `sdl2`, `sdl3`, `glfw` | As the library gives it. SDL2 and GLFW do not notice when an X11 window manager ends fullscreen by itself: the state stays `CUI_WINDOW_FULLSCREEN` until `cui_app_restore`. GLFW on Wayland uses the primary display. |
+| Browser, phones | Nothing happens. |
+
 ## Window backgrounds
 
 Normal windows are opaque. To request a different background before the window is shown, use `cui_app_create_with_backdrop` (or `cui_app_run_with_backdrop` for the callback loop):

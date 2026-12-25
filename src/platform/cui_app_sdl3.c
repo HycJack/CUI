@@ -25,8 +25,10 @@ typedef struct {
      * The size is in points, the place in the desktop's units. */
     int normal_x, normal_y, normal_w, normal_h;
     bool normal_pos_known;
-    bool was_maximized;   /* the state before a minimize, which SDL's restore forgets on X11 */
+    bool was_maximized;   /* the state before a minimize, which SDL's restore forgets on X11, or a fullscreen */
     double hold_place_until;   /* after a restore from minimized: keep the window at its normal place */
+    bool was_fullscreen;
+    double settle_until;       /* after a fullscreen over a maximized window: a normal state on the way back is none */
     bool resized;              /* a resize that has not been drawn yet */
     /* files of one drop, handed to CUI together when the drop completes */
     char **drop;
@@ -246,7 +248,8 @@ void cui__plat_show(cui_app *app) {
         SDL_GetWindowPosition(s->win, &s->normal_x, &s->normal_y);
         s->normal_pos_known = true;
     }
-    if (pl && pl->state == CUI_WINDOW_MAXIMIZED) SDL_MaximizeWindow(s->win);
+    if (pl && pl->state == CUI_WINDOW_MAXIMIZED) cui__plat_maximize(app);
+    if (app->desc.fullscreen) cui__plat_set_fullscreen(app, true);
 }
 
 static void cui__sdl3_drop_clear(cui__sdl3 *s) {
@@ -331,6 +334,7 @@ void cui__plat_set_size(cui_app *app, int w, int h) {
     SDL_SetWindowSize(s->win, cui__sdl3_round((float)w * k), cui__sdl3_round((float)h * k));
 }
 void *cui__plat_native(cui_app *app) { return cui__s3(app)->win; }
+void *cui__plat_native_display(cui_app *app) { (void)app; return NULL; }
 
 static cui_key cui__sdl3_key(SDL_Keycode k) {
     if (k >= SDLK_A && k <= SDLK_Z) return (cui_key)(CUI_KEY_A + (k - SDLK_A));
@@ -470,8 +474,10 @@ void cui__plat_wait(cui_app *app, double timeout) {
     cui__sdl3 *s = cui__s3(app);
     s->resized = false;   /* the frame that follows draws it */
     SDL_WindowFlags flags = SDL_GetWindowFlags(s->win);
-    if (!(flags & SDL_WINDOW_MINIMIZED)) s->was_maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
-    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_HIDDEN))) {
+    if (s->was_fullscreen && !(flags & SDL_WINDOW_FULLSCREEN) && s->was_maximized) s->settle_until = cui__plat_now() + 0.5;
+    s->was_fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
+    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) s->was_maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIDDEN)) && cui__plat_now() >= s->settle_until) {
         int ww, wh;
         float k = cui__sdl3_units(s);
         SDL_GetWindowSize(s->win, &ww, &wh);
@@ -509,11 +515,15 @@ void cui__plat_maximize(cui_app *app) {
 
 void cui__plat_minimize(cui_app *app) { SDL_MinimizeWindow(cui__s3(app)->win); }
 
+void cui__plat_set_fullscreen(cui_app *app, bool on) { SDL_SetWindowFullscreen(cui__s3(app)->win, on); }
+bool cui__plat_is_fullscreen(cui_app *app) { return (SDL_GetWindowFlags(cui__s3(app)->win) & SDL_WINDOW_FULLSCREEN) != 0; }
+
 void cui__plat_restore(cui_app *app) {
     cui__sdl3 *s = cui__s3(app);
     bool minimized = (SDL_GetWindowFlags(s->win) & SDL_WINDOW_MINIMIZED) != 0;
     SDL_RestoreWindow(s->win);
     if (!minimized) s->was_maximized = false;   /* normal now, also for a minimize before the next frame */
+    if (cui__plat_is_fullscreen(app)) return;   /* it comes back fullscreen */
     if (minimized && s->was_maximized) SDL_MaximizeWindow(s->win);
     else if (minimized && s->normal_pos_known && cui__sdl3_positions()) s->hold_place_until = cui__plat_now() + 0.5;
 }
@@ -538,6 +548,6 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->height = s->normal_h;
     out->has_position = s->normal_pos_known;
     SDL_WindowFlags flags = SDL_GetWindowFlags(s->win);
-    bool maximized = (flags & SDL_WINDOW_MAXIMIZED) || ((flags & SDL_WINDOW_MINIMIZED) && s->was_maximized);
+    bool maximized = (flags & SDL_WINDOW_MAXIMIZED) || ((flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN)) && s->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }

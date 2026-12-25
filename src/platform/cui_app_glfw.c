@@ -10,9 +10,11 @@ typedef struct {
     /* GLFW keeps no normal size and place for a maximized window: noted while it is normal,
      * the place in screen coordinates and the size in points */
     int normal_x, normal_y, normal_w, normal_h;
+    int screen_w, screen_h;  /* the normal size in screen coordinates, to go back to from fullscreen */
     bool normal_pos_known;
     bool geometry_changed;   /* moved or resized: note them after the batch */
-    bool was_maximized;      /* the state before a minimize */
+    bool was_maximized;      /* the state before a minimize or a fullscreen */
+    double settle_until;     /* after a fullscreen: the sizes on the way back are not normal ones */
     bool maximize_after_frame;   /* opening maximized: once the first frame is shown */
 } cui__glfw;
 
@@ -149,6 +151,8 @@ static void cui__glfw_note_size(cui__glfw *g) {
     int ww, wh, fw, fh;
     float s = 1;
     glfwGetWindowSize(g->win, &ww, &wh);
+    g->screen_w = ww;
+    g->screen_h = wh;
     glfwGetFramebufferSize(g->win, &fw, &fh);
     cui__glfw_scale(g->win, &s);
     float points = ww > 0 && fw > 0 && s > 0 ? (float)fw / (float)ww / s : 1.0f;
@@ -217,6 +221,8 @@ bool cui__plat_init(cui_app *app) {
     g->normal_h = app->desc.height;
     int screen_w, screen_h;   /* the size in screen coordinates, the units of a saved place */
     glfwGetWindowSize(g->win, &screen_w, &screen_h);
+    g->screen_w = screen_w;
+    g->screen_h = screen_h;
     if (pl && pl->has_position && cui__glfw_positions() && cui__glfw_on_screen(pl->x, pl->y, screen_w)) {
         glfwGetError(NULL);
         glfwSetWindowPos(g->win, pl->x, pl->y);   /* still hidden: it opens there */
@@ -246,7 +252,12 @@ void cui__plat_show(cui_app *app) {
      * restore to only for a window that showed a picture at it, and GLFW_MAXIMIZED at creation
      * or a maximize before the first frame leaves the maximized size after a restore */
     const cui_window_placement *pl = app->desc.placement;
-    g->maximize_after_frame = pl && pl->state == CUI_WINDOW_MAXIMIZED;
+    bool maximized = pl && pl->state == CUI_WINDOW_MAXIMIZED;
+    g->maximize_after_frame = maximized && !app->desc.fullscreen;
+    if (app->desc.fullscreen) {
+        cui__plat_set_fullscreen(app, true);
+        g->was_maximized = maximized;
+    }
 }
 
 void cui__plat_shutdown(cui_app *app) {
@@ -302,6 +313,7 @@ void cui__plat_metrics(cui_app *app, float *w, float *h, float *scale, int *fb_w
 void cui__plat_set_title(cui_app *app, const char *title) { glfwSetWindowTitle(cui__g(app)->win, title); }
 void cui__plat_set_size(cui_app *app, int w, int h) { glfwSetWindowSize(cui__g(app)->win, w, h); }
 void *cui__plat_native(cui_app *app) { return cui__g(app)->win; }
+void *cui__plat_native_display(cui_app *app) { (void)app; return NULL; }
 
 void cui__plat_wake(cui_app *app) { (void)app; glfwPostEmptyEvent(); }
 
@@ -311,6 +323,7 @@ void cui__plat_wait(cui_app *app, double timeout) {
     else glfwPollEvents();
     /* after the whole batch, so a state change that came with a resize is already seen */
     cui__glfw *g = cui__g(app);
+    if (cui__plat_is_fullscreen(app) || cui__plat_now() < g->settle_until) return;
     cui_window_state state = cui__plat_window_state(app);
     if (state != CUI_WINDOW_MINIMIZED) g->was_maximized = state == CUI_WINDOW_MAXIMIZED;
     if (g->geometry_changed && state == CUI_WINDOW_NORMAL && glfwGetWindowAttrib(g->win, GLFW_VISIBLE)) {
@@ -346,6 +359,51 @@ void cui__plat_restore(cui_app *app) {
     glfwRestoreWindow(g->win);
 }
 
+/* The monitor that shows the most of the window; the primary one where windows have no place. */
+static GLFWmonitor *cui__glfw_monitor(cui__glfw *g) {
+    GLFWmonitor *best = glfwGetPrimaryMonitor();
+    if (!cui__glfw_positions()) return best;
+    int x = 0, y = 0, w = 0, h = 0, count = 0;
+    long most = 0;
+    glfwGetWindowPos(g->win, &x, &y);
+    glfwGetWindowSize(g->win, &w, &h);
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; i++) {
+        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
+        int mx, my;
+        if (!mode) continue;
+        glfwGetMonitorPos(monitors[i], &mx, &my);
+        long across = CUI_MIN(x + w, mx + mode->width) - CUI_MAX(x, mx), down = CUI_MIN(y + h, my + mode->height) - CUI_MAX(y, my);
+        if (across > 0 && down > 0 && across * down > most) { most = across * down; best = monitors[i]; }
+    }
+    return best;
+}
+
+/* GLFW keeps no window underneath a fullscreen one: it goes back to the noted normal size and
+ * place, and from there to maximized. The mode asked for is the one the monitor has, so nothing
+ * switches. */
+void cui__plat_set_fullscreen(cui_app *app, bool on) {
+    cui__glfw *g = cui__g(app);
+    if (on) {
+        GLFWmonitor *monitor = cui__glfw_monitor(g);
+        const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : NULL;
+        if (!mode) return;
+        g->was_maximized = cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED || g->maximize_after_frame;
+        g->maximize_after_frame = false;
+        if (cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED) glfwRestoreWindow(g->win);
+        else if (cui__plat_now() >= g->settle_until) { cui__glfw_note_size(g); cui__glfw_note_position(g); }
+        glfwSetWindowAttrib(g->win, GLFW_AUTO_ICONIFY, GLFW_FALSE);   /* not minimized when another window gets the focus */
+        glfwSetWindowMonitor(g->win, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    } else {
+        glfwSetWindowMonitor(g->win, NULL, g->normal_x, g->normal_y, g->screen_w, g->screen_h, GLFW_DONT_CARE);
+        g->settle_until = cui__plat_now() + 0.5;
+        if (g->was_maximized) glfwMaximizeWindow(g->win);
+    }
+    cui_request_redraw(app->ui);
+}
+
+bool cui__plat_is_fullscreen(cui_app *app) { return glfwGetWindowMonitor(cui__g(app)->win) != NULL; }
+
 cui_window_state cui__plat_window_state(cui_app *app) {
     GLFWwindow *win = cui__g(app)->win;
     return glfwGetWindowAttrib(win, GLFW_ICONIFIED) ? CUI_WINDOW_MINIMIZED
@@ -364,6 +422,7 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->height = g->normal_h;
     out->has_position = g->normal_pos_known;
     cui_window_state state = cui__plat_window_state(app);
-    bool maximized = state == CUI_WINDOW_MAXIMIZED || (state == CUI_WINDOW_MINIMIZED && g->was_maximized);
+    bool maximized = state == CUI_WINDOW_MAXIMIZED ||
+                     ((state == CUI_WINDOW_MINIMIZED || cui__plat_is_fullscreen(app)) && g->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }

@@ -741,19 +741,28 @@ const char *cui_dropped_file(cui_ctx *ui, int index) {
 }
 bool cui_file_drag_active(cui_ctx *ui) { return ui->drag_hover; }
 
+/* Whether a byte belongs in typed text: anything but an ASCII control character, so all of UTF-8. */
+static bool cui__typed_byte(char c) { return (unsigned char)c >= 32 && c != 127; }
+
 void cui_input_text(cui_ctx *ui, const char *utf8) {
     if (!utf8) return;
+    /* X11 and Wayland send "\r", "\t", "\b", "\x1b" and "\x7f" as text after the key event
+     * of Enter, Tab, Backspace, Escape and Delete. Keys handle those, so neither the input
+     * hook nor text_in sees them. */
+    size_t len = 0, kept = 0;
+    for (; utf8[len]; len++) kept += cui__typed_byte(utf8[len]);
+    if (!kept) return;
+    if (kept < len) {
+        char *typed = cui__frame_alloc(ui, kept + 1);   /* zeroed, so it ends with a NUL */
+        if (!typed) return;
+        for (size_t i = 0, n = 0; i < len; i++) if (cui__typed_byte(utf8[i])) typed[n++] = utf8[i];
+        utf8 = typed;
+    }
     const cui_input_event event = { .kind = CUI_INPUT_TEXT, .text = utf8 };
     if (cui__input_handled(ui, &event)) return;
-    int n = (int)strlen(utf8);
-    if (ui->text_in_len + n >= (int)sizeof(ui->text_in)) return;
-    /* drop control characters; keys handle those */
-    for (int i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)utf8[i];
-        if (c < 32 || c == 127) continue;
-        ui->text_in[ui->text_in_len++] = (char)c;
-    }
-    ui->text_in[ui->text_in_len] = 0;
+    if ((size_t)ui->text_in_len + kept >= sizeof ui->text_in) return;
+    memcpy(ui->text_in + ui->text_in_len, utf8, kept + 1);
+    ui->text_in_len += (int)kept;
     cui__poke(ui);
 }
 

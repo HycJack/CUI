@@ -55,9 +55,9 @@ extern "C" {
 #endif
 
 #define CUI_VERSION_MAJOR 1
-#define CUI_VERSION_MINOR 5
+#define CUI_VERSION_MINOR 6
 #define CUI_VERSION_PATCH 0
-#define CUI_VERSION_STRING "1.5.0"
+#define CUI_VERSION_STRING "1.6.0"
 
 #ifndef CUI_API
 #  if defined(_WIN32) && defined(CUI_SHARED) && defined(CUI_BUILDING)
@@ -270,8 +270,10 @@ typedef enum cui_cursor {
  * points, then register again. Legacy replay retains existing text-size limits.
  * The caller owns queue limits and error policy.
  * Key events preserve each call, including repeated down and modifier-only
- * CUI_KEY_NONE events. Touch events (cui_input_touch and cui_input_touch_move)
- * also pass through this interface as CUI_INPUT_TOUCH and CUI_INPUT_TOUCH_MOVE.
+ * CUI_KEY_NONE events. Text events hold no ASCII control characters: Enter, Tab,
+ * Backspace, Escape and Delete arrive as keys only. Touch events
+ * (cui_input_touch and cui_input_touch_move) also pass through this interface
+ * as CUI_INPUT_TOUCH and CUI_INPUT_TOUCH_MOVE.
  * File drops are not intercepted by this interface. */
 typedef enum cui_input_event_kind {
     CUI_INPUT_MOUSE_MOVE, CUI_INPUT_MOUSE_BUTTON, CUI_INPUT_MOUSE_LEAVE,
@@ -317,7 +319,7 @@ CUI_API void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button button, bool d
 CUI_API void cui_input_mouse_leave(cui_ctx *ui);
 CUI_API void cui_input_scroll(cui_ctx *ui, float dx, float dy);  /* in lines; +dy scrolls up */
 CUI_API void cui_input_key(cui_ctx *ui, cui_key key, bool down, int mods);
-CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);
+CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);  /* ASCII control characters are left out; send their keys */
 CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
 
 /* Raw multi-touch, for apps and touch-first components. Fingers are numbered

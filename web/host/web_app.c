@@ -68,8 +68,18 @@ void cui_app_set_backdrop_opacity(cui_app *app, uint8_t opacity) { (void)app; (v
 uint8_t cui_app_backdrop_opacity(cui_app *app) { (void)app; return 0; }
 void cui_app_set_size(cui_app *app, int width, int height) { (void)app; (void)width; (void)height; }
 cui_vec2 cui_app_size(cui_app *app) { (void)app; return (cui_vec2){ web_content_width(0), web_content_height(0) }; }
+/* The page owns the window: nothing maximizes, minimizes, moves or restores it, or makes it fullscreen. */
+void cui_app_maximize(cui_app *app) { (void)app; }
+void cui_app_fullscreen(cui_app *app) { (void)app; }
+void cui_app_minimize(cui_app *app) { (void)app; }
+void cui_app_restore(cui_app *app) { (void)app; }
+cui_window_state cui_app_window_state(cui_app *app) { (void)app; return CUI_WINDOW_NORMAL; }
+void cui_app_set_position(cui_app *app, int x, int y) { (void)app; (void)x; (void)y; }
+bool cui_app_placement(cui_app *app, cui_window_placement *out) { (void)app; (void)out; return false; }
 bool cui_app_is_software(cui_app *app) { (void)app; return true; }
+void cui_app_set_sw_threads(cui_app *app, int threads) { (void)app; (void)threads; }
 void *cui_app_native_window(cui_app *app) { (void)app; return NULL; }
+void *cui_app_native_display(cui_app *app) { (void)app; return NULL; }
 const char *cui_app_backend(cui_app *app) { (void)app; return "web"; }
 bool cui_app_file_dialog(cui_app *app, const cui_file_dialog_opts *opts, char *out, size_t cap) { (void)app; (void)opts; (void)out; (void)cap; return false; }
 bool cui_app_open_url(const char *url) { (void)url; return false; }

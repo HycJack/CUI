@@ -39,7 +39,8 @@ CUI_API cui_renderer_iface cui_sw_iface(cui_sw_renderer *r);
 /* Renders draw data into a pixel buffer of width x height. stride is in bytes. */
 CUI_API void cui_sw_render(cui_sw_renderer *r, const cui_draw_data *dd, void *pixels,
                            int width, int height, int stride, cui_sw_format format);
-/* Number of worker threads (1 = single threaded, default: number of cores up to 8).
+/* Number of threads that draw, the calling one included (1 = single threaded, default:
+ * number of cores up to 8). Values outside 1 to 32 are clamped.
  * The extra threads are started by the first frame big enough to share and then
  * wait between frames, until the thread count changes or cui_sw_destroy. */
 CUI_API void cui_sw_set_threads(cui_sw_renderer *r, int threads);

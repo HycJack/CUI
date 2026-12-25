@@ -72,7 +72,7 @@ typedef struct {
     bool ime_spot_set;
     unsigned long event_mask;
     Atom wm_delete, wm_protocols, net_wm_name, utf8_string, clipboard, targets, cui_sel, net_wm_icon_name;
-    Atom wm_state, net_wm_state, net_wm_maximized_horz, net_wm_maximized_vert, net_wm_hidden, net_active_window;
+    Atom wm_state, net_wm_state, net_wm_maximized_horz, net_wm_maximized_vert, net_wm_hidden, net_wm_fullscreen, net_active_window;
     Cursor cursors[CUI_CURSOR_COUNT];
     cui_cursor current_cursor;
     int width, height;     /* pixels */
@@ -96,6 +96,10 @@ typedef struct {
     int normal_x, normal_y, normal_w, normal_h;   /* content origin on the root window, size in pixels */
     bool normal_pos_known;
     bool geometry_changed;                        /* a ConfigureNotify came: note them after the batch */
+    bool was_fullscreen;                          /* at the last such batch */
+    bool was_maximized;                           /* before it was fullscreen: some window managers drop the property meanwhile */
+    double settle_until;                          /* it goes back to maximized: a normal state on the way is none */
+    bool size_freed;                              /* the hints of a fixed-size window are off for fullscreen */
     /* drag and drop (XDND) */
     Atom xdnd_aware, xdnd_enter, xdnd_position, xdnd_status, xdnd_leave, xdnd_drop, xdnd_finished,
          xdnd_selection, xdnd_action_copy, uri_list, cui_xdnd;
@@ -216,6 +220,33 @@ static XIC cui__x11_create_ic(cui__x11 *x) {
     return XCreateIC(x->im, XNInputStyle, style, XNClientWindow, x->win, XNFocusWindow, x->win, NULL);
 }
 
+/* Tells the window manager the smallest size and, for a fixed-size window, the only one. Window
+ * managers refuse to make such a window fullscreen: freed leaves the only size out until it is
+ * back. */
+static void cui__x11_size_hints(cui_app *app, bool freed) {
+    cui__x11 *x = cui__x(app);
+    XSizeHints *hints = XAllocSizeHints();
+    if (!hints) return;
+    /* static gravity: positions name the content's corner, not the window manager's frame */
+    hints->flags = PMinSize | PWinGravity;
+    hints->win_gravity = StaticGravity;
+    if (x->normal_pos_known && !x->mapped) {
+        hints->flags |= USPosition;
+        hints->x = x->normal_x;
+        hints->y = x->normal_y;
+    }
+    hints->min_width = (int)(app->desc.min_width * x->scale);
+    hints->min_height = (int)(app->desc.min_height * x->scale);
+    if (app->desc.fixed_size && !freed) {
+        hints->flags |= PMaxSize;
+        hints->min_width = hints->max_width = x->normal_w;
+        hints->min_height = hints->max_height = x->normal_h;
+    }
+    XSetWMNormalHints(x->dpy, x->win, hints);
+    XFree(hints);
+    x->size_freed = app->desc.fixed_size && freed;
+}
+
 bool cui__plat_init(cui_app *app) {
     cui__x11 *x = calloc(1, sizeof *x);
     if (!x) return false;
@@ -290,6 +321,7 @@ bool cui__plat_init(cui_app *app) {
     x->net_wm_maximized_horz = XInternAtom(x->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
     x->net_wm_maximized_vert = XInternAtom(x->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     x->net_wm_hidden = XInternAtom(x->dpy, "_NET_WM_STATE_HIDDEN", False);
+    x->net_wm_fullscreen = XInternAtom(x->dpy, "_NET_WM_STATE_FULLSCREEN", False);
     x->net_active_window = XInternAtom(x->dpy, "_NET_ACTIVE_WINDOW", False);
     XSetWMProtocols(x->dpy, x->win, &x->wm_delete, 1);
     /* accept files dragged from file managers (XDND version 5) */
@@ -308,26 +340,7 @@ bool cui__plat_init(cui_app *app) {
         Atom version = 5;
         XChangeProperty(x->dpy, x->win, x->xdnd_aware, XA_ATOM, 32, PropModeReplace, (unsigned char *)&version, 1);
     }
-    XSizeHints *hints = XAllocSizeHints();
-    if (hints) {
-        /* static gravity: positions name the content's corner, not the window manager's frame */
-        hints->flags = PMinSize | PWinGravity;
-        hints->win_gravity = StaticGravity;
-        if (x->normal_pos_known) {
-            hints->flags |= USPosition;
-            hints->x = x->normal_x;
-            hints->y = x->normal_y;
-        }
-        hints->min_width = (int)(app->desc.min_width * x->scale);
-        hints->min_height = (int)(app->desc.min_height * x->scale);
-        if (app->desc.fixed_size) {
-            hints->flags |= PMaxSize;
-            hints->min_width = hints->max_width = x->width;
-            hints->min_height = hints->max_height = x->height;
-        }
-        XSetWMNormalHints(x->dpy, x->win, hints);
-        XFree(hints);
-    }
+    cui__x11_size_hints(app, false);
     /* Desktops find the window's .desktop file (name, icon, dock entry) by
      * matching WM_CLASS against its file name, so both parts carry the app ID */
     XClassHint *ch = XAllocClassHint();
@@ -382,15 +395,38 @@ static bool cui__x11_has_ewmh(cui__x11 *x) {
     return found;
 }
 
+/* True while the window manager that runs lists fullscreen among what it supports. */
+static bool cui__x11_has_fullscreen(cui__x11 *x) {
+    if (!cui__x11_has_ewmh(x)) return false;
+    Atom supported = XInternAtom(x->dpy, "_NET_SUPPORTED", False), type;
+    int format;
+    unsigned long count = 0, after;
+    unsigned char *data = NULL;
+    bool found = false;
+    if (XGetWindowProperty(x->dpy, RootWindow(x->dpy, x->screen), supported, 0, 4096, False, XA_ATOM, &type, &format,
+                           &count, &after, &data) == Success && data && format == 32)
+        for (unsigned long i = 0; i < count && !found; i++) found = ((const Atom *)data)[i] == x->net_wm_fullscreen;
+    if (data) XFree(data);
+    return found;
+}
+
 void cui__plat_show(cui_app *app) {
     cui__x11 *x = cui__x(app);
     const cui_window_placement *pl = app->desc.placement;
+    /* EWMH: a window that is not mapped yet asks for its state with the property. Without a
+     * window manager to carry it out, the property would only claim that state. */
+    Atom state[3];
+    int count = 0;
     if (pl && pl->state == CUI_WINDOW_MAXIMIZED && cui__x11_has_ewmh(x)) {
-        /* EWMH: a window that is not mapped yet asks for its state with the property. Without a
-         * window manager to carry it out, the property would only claim a maximized window. */
-        Atom maximized[2] = { x->net_wm_maximized_horz, x->net_wm_maximized_vert };
-        XChangeProperty(x->dpy, x->win, x->net_wm_state, XA_ATOM, 32, PropModeReplace, (unsigned char *)maximized, 2);
+        state[count++] = x->net_wm_maximized_horz;
+        state[count++] = x->net_wm_maximized_vert;
     }
+    if (app->desc.fullscreen && cui__x11_has_fullscreen(x)) {
+        state[count++] = x->net_wm_fullscreen;
+        x->was_maximized = count > 1;
+        if (app->desc.fixed_size) cui__x11_size_hints(app, true);
+    }
+    if (count) XChangeProperty(x->dpy, x->win, x->net_wm_state, XA_ATOM, 32, PropModeReplace, (unsigned char *)state, count);
     XMapWindow(x->dpy, x->win);
     XFlush(x->dpy);
     x->mapped = true;
@@ -516,6 +552,7 @@ void cui__plat_set_size(cui_app *app, int w, int h) {
 }
 
 void *cui__plat_native(cui_app *app) { return (void *)(uintptr_t)cui__x(app)->win; }
+void *cui__plat_native_display(cui_app *app) { return cui__x(app)->dpy; }
 
 cui_x11_window *cui__plat_x11_window(cui_app *app) {
     cui__x11 *x = cui__x(app);
@@ -891,6 +928,51 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
     }
 }
 
+/* Reads _NET_WM_STATE and WM_STATE. A minimized or fullscreen window keeps its other properties. */
+static void cui__x11_read_state(cui__x11 *x, bool *maximized, bool *minimized, bool *fullscreen) {
+    bool horz = false, vert = false, hidden = false, full = false;
+    Atom type;
+    int format;
+    unsigned long count, after;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(x->dpy, x->win, x->net_wm_state, 0, 64, False, XA_ATOM, &type, &format, &count, &after, &data) == Success &&
+        data && format == 32) {
+        const Atom *atoms = (const Atom *)data;   /* format 32 arrives as an array of longs */
+        for (unsigned long i = 0; i < count; i++) {
+            if (atoms[i] == x->net_wm_maximized_horz) horz = true;
+            if (atoms[i] == x->net_wm_maximized_vert) vert = true;
+            if (atoms[i] == x->net_wm_hidden) hidden = true;
+            if (atoms[i] == x->net_wm_fullscreen) full = true;
+        }
+    }
+    if (data) XFree(data);
+    /* ICCCM WM_STATE, for window managers that minimize without _NET_WM_STATE_HIDDEN */
+    data = NULL;
+    if (XGetWindowProperty(x->dpy, x->win, x->wm_state, 0, 2, False, x->wm_state, &type, &format, &count, &after, &data) == Success &&
+        data && format == 32 && count >= 1 && ((const long *)data)[0] == IconicState)
+        hidden = true;
+    if (data) XFree(data);
+    *maximized = horz && vert;
+    *minimized = hidden;
+    *fullscreen = full;
+}
+
+/* Follows the window into and out of fullscreen, whoever asked for it, and returns whether it is
+ * in its normal state. Openbox shows a window that goes back to maximized as a normal one of the
+ * maximized size in between, so for a moment that is not taken for one. */
+static bool cui__x11_track_state(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    bool maximized, minimized, fullscreen;
+    cui__x11_read_state(x, &maximized, &minimized, &fullscreen);
+    if (x->was_fullscreen && !fullscreen) {
+        if (x->size_freed) cui__x11_size_hints(app, false);
+        if (x->was_maximized) x->settle_until = cui__plat_now() + 0.5;
+    }
+    x->was_fullscreen = fullscreen;
+    if (!fullscreen && !minimized) x->was_maximized = maximized;
+    return !maximized && !minimized && !fullscreen && cui__plat_now() >= x->settle_until;
+}
+
 void cui__plat_wake(cui_app *app) { cui__wake_pipe_post(cui__x(app)->wake); }
 
 void cui__plat_wait(cui_app *app, double timeout) {
@@ -921,12 +1003,12 @@ void cui__plat_wait(cui_app *app, double timeout) {
     /* after the whole batch, which also carries a state change that came with the move */
     if (x->geometry_changed) {
         x->geometry_changed = false;
-        if (x->mapped && cui__plat_window_state(app) == CUI_WINDOW_NORMAL) {
+        if (cui__x11_track_state(app) && x->mapped) {
             int px, py;
             cui__x11_content_origin(x, &px, &py);
             /* another client can maximize the window between the two queries: keep only a place
              * read while the window stayed normal, and only with the size it had then */
-            if (cui__plat_window_state(app) == CUI_WINDOW_NORMAL && !XPending(x->dpy)) {
+            if (cui__x11_track_state(app) && !XPending(x->dpy)) {
                 x->normal_x = px;
                 x->normal_y = py;
                 x->normal_pos_known = true;
@@ -939,7 +1021,7 @@ void cui__plat_wait(cui_app *app, double timeout) {
     }
 }
 
-/* Asks the window manager to add (1) or remove (0) two _NET_WM_STATE properties. */
+/* Asks the window manager to add (1) or remove (0) one or two _NET_WM_STATE properties. */
 static void cui__x11_send_state(cui__x11 *x, long action, Atom a, Atom b) {
     XEvent e;
     memset(&e, 0, sizeof e);
@@ -986,37 +1068,24 @@ void cui__plat_restore(cui_app *app) {
     }
 }
 
-/* Reads _NET_WM_STATE and WM_STATE. A minimized window keeps its maximized properties. */
-static void cui__x11_read_state(cui__x11 *x, bool *maximized, bool *minimized) {
-    bool horz = false, vert = false, hidden = false;
-    Atom type;
-    int format;
-    unsigned long count, after;
-    unsigned char *data = NULL;
-    if (XGetWindowProperty(x->dpy, x->win, x->net_wm_state, 0, 64, False, XA_ATOM, &type, &format, &count, &after, &data) == Success &&
-        data && format == 32) {
-        const Atom *atoms = (const Atom *)data;   /* format 32 arrives as an array of longs */
-        for (unsigned long i = 0; i < count; i++) {
-            if (atoms[i] == x->net_wm_maximized_horz) horz = true;
-            if (atoms[i] == x->net_wm_maximized_vert) vert = true;
-            if (atoms[i] == x->net_wm_hidden) hidden = true;
-        }
-    }
-    if (data) XFree(data);
-    /* ICCCM WM_STATE, for window managers that minimize without _NET_WM_STATE_HIDDEN */
-    data = NULL;
-    if (XGetWindowProperty(x->dpy, x->win, x->wm_state, 0, 2, False, x->wm_state, &type, &format, &count, &after, &data) == Success &&
-        data && format == 32 && count >= 1 && ((const long *)data)[0] == IconicState)
-        hidden = true;
-    if (data) XFree(data);
-    *maximized = horz && vert;
-    *minimized = hidden;
+void cui__plat_set_fullscreen(cui_app *app, bool on) {
+    cui__x11 *x = cui__x(app);
+    if (on && !cui__x11_has_fullscreen(x)) return;
+    if (on && app->desc.fixed_size) cui__x11_size_hints(app, true);
+    if (on) x->was_maximized = cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED;
+    cui__x11_send_state(x, on ? 1 : 0, x->net_wm_fullscreen, None);
 }
 
 cui_window_state cui__plat_window_state(cui_app *app) {
-    bool maximized, minimized;
-    cui__x11_read_state(cui__x(app), &maximized, &minimized);
+    bool maximized, minimized, fullscreen;
+    cui__x11_read_state(cui__x(app), &maximized, &minimized, &fullscreen);
     return minimized ? CUI_WINDOW_MINIMIZED : maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
+}
+
+bool cui__plat_is_fullscreen(cui_app *app) {
+    bool maximized, minimized, fullscreen;
+    cui__x11_read_state(cui__x(app), &maximized, &minimized, &fullscreen);
+    return fullscreen;
 }
 
 void cui__plat_set_position(cui_app *app, int px, int py) {
@@ -1029,12 +1098,12 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     cui__x11 *x = cui__x(app);
     /* the bounds noted after the last event batch: a live read can catch the window manager
      * between placing the frame and reporting a new state */
-    bool maximized, minimized;
-    cui__x11_read_state(x, &maximized, &minimized);
+    bool maximized, minimized, fullscreen;
+    cui__x11_read_state(x, &maximized, &minimized, &fullscreen);
     out->x = x->normal_x;
     out->y = x->normal_y;
     out->width = (int)((float)x->normal_w / x->scale + 0.5f);
     out->height = (int)((float)x->normal_h / x->scale + 0.5f);
     out->has_position = x->normal_pos_known;
-    out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
+    out->state = maximized || (fullscreen && x->was_maximized) ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }

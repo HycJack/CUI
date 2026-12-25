@@ -1,8 +1,9 @@
 /* The Win32 frame of a window whose app draws the title bar (cui_app_desc.custom_title_bar):
  * no system caption, the sizing border on every side, the content's size and the smallest size,
- * a maximized window that fills the work area, and a window without the option that keeps the
- * system's title bar. With cui_title_bar drawn: the caption moves the window and a double click
- * maximizes it, the maximize button is the snap layouts' target, and the window buttons work.
+ * a maximized window that fills the work area, a fullscreen one that fills the monitor, and a
+ * window without the option that keeps the system's title bar. With cui_title_bar drawn: the
+ * caption moves the window and a double click maximizes it, the maximize button is the snap
+ * layouts' target, and the window buttons work.
  *   cui_test_title_bar_win32
  * The window's messages are sent to it directly, so the pointer's real position does not
  * matter. */
@@ -154,6 +155,45 @@ static void fixed_window(void) {
     expect(in.top == outer.top, "fixed size: no system caption");
     int top = hit(hwnd, (in.left + in.right) / 2, in.top + 1);
     expect(top == HTCLIENT, "fixed size: the top edge does not size");
+    cui_app_destroy(app);
+}
+
+/* Fullscreen covers the monitor without any frame, whatever the frame is changed to meanwhile,
+ * and the window comes back as it was. */
+static void fullscreen_window(bool custom, bool fixed) {
+    cui_app *app = open_window(custom, fixed);
+    if (!app) { expect(false, "open a window to make fullscreen"); return; }
+    printf("fullscreen: %s, %s title bar\n", fixed ? "fixed-size" : "resizable", custom ? "custom" : "system");
+    HWND hwnd = cui_app_native_window(app);
+    settle(app, 0.3);
+    RECT in = content(hwnd), now;
+    LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+    MONITORINFO mi = { .cbSize = sizeof mi };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+
+    cui_app_fullscreen(app);
+    expect(cui_app_window_state(app) == CUI_WINDOW_FULLSCREEN, "fullscreen at once");
+    settle(app, 0.3);
+    now = content(hwnd);
+    expect(EqualRect(&now, &mi.rcMonitor), "the content fills the monitor");
+    expect(hit(hwnd, 1, 1) == HTCLIENT && hit(hwnd, now.right / 2, 1) == HTCLIENT, "no edge sizes the window");
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE, 0);
+    expect(!IsZoomed(hwnd), "the system menu neither maximizes nor moves it");
+    SetWindowPos(hwnd, NULL, 10, 10, 640, 480, SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(hwnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(640, 480));
+    now = content(hwnd);
+    expect(EqualRect(&now, &mi.rcMonitor), "after a display change it fills the monitor again");
+    expect(cui_app_set_custom_title_bar(app, !custom), "switch the title bar while fullscreen");
+    settle(app, 0.3);
+    now = content(hwnd);
+    expect(EqualRect(&now, &mi.rcMonitor) && cui_app_custom_title_bar(app) == !custom, "still the whole monitor");
+    expect(cui_app_set_custom_title_bar(app, custom), "and back");
+
+    cui_app_restore(app);
+    expect(reach(app, CUI_WINDOW_NORMAL), "restore from fullscreen");
+    now = content(hwnd);
+    expect(EqualRect(&now, &in) && GetWindowLongW(hwnd, GWL_STYLE) == style, "the content and the frame are what they were");
     cui_app_destroy(app);
 }
 
@@ -353,6 +393,13 @@ static void title_bar_window(bool fixed) {
     bar_click(&w, tool);
     expect(w.clicks == 1, "a click on the control");
 
+    cui_app_fullscreen(w.app);
+    bar_settle(&w);
+    expect(bar_hit(&w, caption) == HTCLIENT, "fullscreen: the bar does not move the window");
+    cui_app_restore(w.app);
+    bar_settle(&w);
+    expect(bar_hit(&w, caption) == HTCAPTION, "restored, it does again");
+
     if (fixed) {
         expect(find_maximize(&w, NULL).x < 0, "fixed size: no maximize button");
         expect(bar_hit(&w, bar_point(&w, 70, 1)) == HTCAPTION, "fixed size: the top edge is caption, not a sizing border");
@@ -369,6 +416,9 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     resizable_window();
     fixed_window();
+    fullscreen_window(true, false);
+    fullscreen_window(false, false);
+    fullscreen_window(true, true);
     system_title_bar();
     title_bar_window(false);
     title_bar_window(true);

@@ -140,42 +140,40 @@ def doc_link(label, target, anchors):
         return f'<a href="#/components">{label}</a>'
     if target.startswith("#") and anchor in GUIDE_SECTIONS:   # a section of a guide, linked from inside it
         return f'<a href="#/guide/{GUIDE_SECTIONS[anchor]}">{label}</a>'
-    repo = re.match(r"^\.\./([\w./-]+)(#[\w-]+)?$", target)   # a file or folder of the repository, from docs/
-    if repo:
-        kind = "blob" if "." in repo.group(1).rsplit("/", 1)[-1] else "tree"
-        return f'<a href="{REPO_URL}/{kind}/master/{repo.group(1)}{repo.group(2) or ""}" target="_blank" rel="noreferrer">{label}</a>'
+    repo = re.match(r"^(\.\./)?([\w./-]+)(#[\w-]+)?$", target)   # a file or folder of the repository, from docs/ or from CHANGELOG.md beside it
+    if repo and (repo.group(1) or (not doc and os.path.exists(f"{ROOT}/{repo.group(2)}"))):
+        kind = "blob" if "." in repo.group(2).rsplit("/", 1)[-1] else "tree"
+        return f'<a href="{REPO_URL}/{kind}/master/{repo.group(2)}{repo.group(3) or ""}" target="_blank" rel="noreferrer">{label}</a>'
     if doc:   # a doc that is not a guide on the site, such as CONTRIBUTING.md or architecture.md
         frag = f"#{doc.group(2)}" if doc.group(2) else ""
         return f'<a href="{REPO_URL}/blob/master/docs/{doc.group(1)}.md{frag}" target="_blank" rel="noreferrer">{label}</a>'
     return f'<span class="doc-ref" title="{html.escape(target)}">{label}</span>'
 
 def inline(text, anchors):
-    # a link whose label is code, [`examples/todo.c`](../examples/todo.c): made first, since
-    # the split on backticks below would cut it in two
+    # code spans first, kept aside so the rules below see the text around them whole: bold can
+    # hold code, and code can hold a * or a [. A link whose label is code is kept as a link.
     kept = []
-    def code_link(m):
-        kept.append(doc_link(f"<code>{html.escape(m.group(1))}</code>", m.group(2), anchors))
+    def keep(s):
+        kept.append(s)
         return f"\x00{len(kept) - 1}\x00"
-    text = re.sub(r"\[`([^`]+)`\]\(([^)]+)\)", code_link, text)
-    parts = re.split(r"(`[^`]+`)", text)
-    out = []
-    for p in parts:
-        if p.startswith("`") and p.endswith("`") and len(p) > 1:
-            out.append(f"<code>{html.escape(p[1:-1])}</code>")
-            continue
-        p = html.escape(p, quote=False)
-        # images in running text or table cells (component screenshots are shown live instead)
-        p = re.sub(r"!\[([^\]]*)\]\((images/[\w/\-]+\.png)\)", r'<img class="doc-img" src="\2" alt="\1" loading="lazy">', p)
-        p = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", "", p)
-        p = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", lambda m: doc_link(m.group(1), m.group(2), anchors), p)
-        p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
-        p = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<em>\1</em>", p)
-        p = re.sub(r"(?<![\w])_([^_\s][^_]*)_(?![\w])", r"<em>\1</em>", p)
-        out.append(p)
-    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], "".join(out))
+    def code(m):
+        body = m.group(2)
+        if body.strip() and body[0] == body[-1] == " ": body = body[1:-1]   # `` ` `` is one backtick
+        return keep(f"<code>{html.escape(body)}</code>")
+    text = re.sub(r"\[`([^`]+)`\]\(([^)]+)\)", lambda m: keep(doc_link(f"<code>{html.escape(m.group(1))}</code>", m.group(2), anchors)), text)
+    text = re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", code, text)
+    p = html.escape(text, quote=False)
+    # images in running text or table cells (component screenshots are shown live instead)
+    p = re.sub(r"!\[([^\]]*)\]\((images/[\w/\-]+\.png)\)", r'<img class="doc-img" src="\2" alt="\1" loading="lazy">', p)
+    p = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", "", p)
+    p = re.sub(r"\[([^\[\]]+)\]\(([^)]+)\)", lambda m: doc_link(m.group(1), m.group(2), anchors), p)
+    p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
+    p = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<em>\1</em>", p)
+    p = re.sub(r"(?<![\w])_([^_\s][^_]*)_(?![\w])", r"<em>\1</em>", p)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], p)
 
 # the guide: docs/*.md in reading order (components have their own pages)
-GUIDES = ["getting-started", "tutorial", "apps", "recipes", "layout", "theming", "icons", "custom-components", "integration", "rendering", "performance", "faq", "design"]
+GUIDES = ["getting-started", "tutorial", "apps", "recipes", "layout", "theming", "icons", "custom-components", "integration", "platform", "rendering", "performance", "faq", "design"]
 GUIDE_IDS = set(GUIDES)
 # each guide's section anchors (as GitHub makes them from the "## " headings), for links within a guide
 def guide_sections():
@@ -603,6 +601,9 @@ API_OWNERS = {
     "cui_input": "text-field", "cui_search": "text-field",
 }
 
+# functions an example happens to call that a guide explains, not the page of the example
+GUIDE_APIS = {"cui_app_run", "cui_spacer", "cui_push_id_int", "cui_pop_id"}
+
 def api_owners(items):
     """The items each api belongs to: the ones whose id shares the most words
     with its name (Button owns cui_button; Text only mentions it). Ties share it.
@@ -613,6 +614,7 @@ def api_owners(items):
         for a in it["apis"]: mentions.setdefault(a, []).append(it["id"])
     owners = {}
     for a, ids in mentions.items():
+        if a in GUIDE_APIS: continue
         if a in API_OWNERS and API_OWNERS[a] in items:
             owners[a] = {API_OWNERS[a]}
             continue
@@ -789,7 +791,8 @@ def reference(fn_struct, owners, items):
     # the guide that explains a section whose functions have no component page
     guide_of = {"Layout": "layout", "Theme": "theming", "Fonts": "theming", "Custom drawing": "custom-components", "Identity": "getting-started",
                 "Context and frame": "integration", "Input (called by the platform layer)": "integration", "Draw data (consumed by renderers)": "rendering",
-                "software renderer": "integration", "OpenGL renderer": "integration", "The app window": "getting-started"}
+                "software renderer": "integration", "OpenGL renderer": "integration", "Direct3D 12, Vulkan and Metal (built with CUI_D3D12, CUI_VULKAN, CUI_METAL)": "integration",
+                "The app window": "apps"}
     out = []
     for sec, name, code, doc, line in header_decls():
         if not out or out[-1] is not sec:
@@ -950,7 +953,8 @@ def component_pages():
         if lead is not None and s["body"][lead].strip()[0] not in "<|-#`*":
             end = lead
             while end < len(s["body"]) and s["body"][end].strip(): end += 1
-            summary = re.sub(r"[`*]", "", " ".join(l.strip() for l in s["body"][lead:end]))
+            summary = re.sub(r"\[([^\[\]]+)\]\([^)]+\)", r"\1", " ".join(l.strip() for l in s["body"][lead:end]))   # plain text: a link is its label
+            summary = re.sub(r"[`*]", "", summary)
             body_html, found, statics = md_to_html(s["body"][:lead] + s["body"][end:], anchors, srcs)
             scenes_for = found or NO_IMAGE.get(s["title"]) or (group_scenes.get(s["group"]) if s["group"] else None) or []
             scenes_for = [x for x in PREPEND.get(s["title"], []) + scenes_for + EXTRA_FOR.get(s["title"], []) if x in srcs]

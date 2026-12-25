@@ -128,7 +128,7 @@ static void sidebar(cui_ctx *ui, gallery *g, bool drawer) {
 static void page_overview(cui_ctx *ui, gallery *g) {
     cui_column(ui, .gap = 14, .pad_bottom = 8) {
         cui_heading(ui, "Components for C", 1);
-        cui_text(ui, "Forms, tables, charts, planning boards and chat pieces that draw themselves the same way on Windows, macOS and Linux. Every one works from the keyboard.",
+        cui_text(ui, "Forms, tables, charts, planning boards and chat pieces that draw themselves the same way on Windows, macOS and Linux. Most work from the keyboard.",
                  .color = CUI_COLOR_TEXT_SECONDARY, .size = 15);
         cui_row(ui, .gap = 8, .pad_top = 6, .wrap = true) {
             if (cui_button(ui, "Browse components", .variant = CUI_BUTTON_PRIMARY, .icon_right = CUI_ICON_ARROW_RIGHT)) g->page = PAGE_BUTTONS;
@@ -137,7 +137,7 @@ static void page_overview(cui_ctx *ui, gallery *g) {
     }
     cui_box(ui, .dir = CUI_GRID, .columns = 3, .min_column_width = 200, .gap = 16) {
         static const float s2[] = { 9, 7, 8, 6, 5, 6, 4, 4, 3 };
-        cui_metric(ui, "Components", "150", .icon = CUI_ICON_BOX);
+        cui_metric(ui, "Components", "210", .icon = CUI_ICON_BOX);
         cui_metric(ui, "Frame time", "0.4 ms", .delta = -18.0f, .delta_label = "-18% vs v0.9", .lower_is_better = true, .spark = s2, .spark_count = 9, .icon = CUI_ICON_ZAP);
         cui_metric(ui, "Dependencies", "0", .icon = CUI_ICON_PACKAGE);
     }

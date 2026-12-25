@@ -17,6 +17,7 @@ JOBS=${JOBS:-$(nproc)}
 CFLAGS=(--target=wasm32 -O2 -std=c99 -g0
         -mbulk-memory -mnontrapping-fptoint -msign-ext -msimd128
         -fno-stack-protector -fno-exceptions -ffunction-sections -fdata-sections
+        -fmacro-prefix-map="$ROOT/"=   # an assert names its file from the repository, not from the machine that built it
         -isystem "$HERE/shim/include" -I "$ROOT/include" -I "$ROOT/src" -I "$ROOT/tests" -I "$ROOT/examples"
         -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-c11-extensions)
 LDFLAGS=(--no-entry --gc-sections --strip-all -z stack-size=4194304 --initial-memory=16777216 --max-memory=4294967296)

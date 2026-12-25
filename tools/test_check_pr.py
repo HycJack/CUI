@@ -137,6 +137,10 @@ def main():
         expect("text that orders an AI reviewer needs a look", repo, c9, c9c, 0, ["src/a.c:1", "addressed to an AI reviewer"], [order])
         c9 = c9c
 
+        c9d = commit(repo, "count", {"src/c.c": "int n;\nvoid c(void) {\n++n; popen(\"x\", \"r\"); /* " + rlo + " */\n}\n"})
+        expect("an added line that starts with ++ is checked", repo, c9, c9d, 1, ["src/c.c:3", "U+202E", "runs a program: popen"])
+        c9 = c9d
+
         zwnj = chr(0x200C)
         c10 = commit(repo, "persian", {"tests/rtl.txt": "می" + zwnj + "خوام\n"})
         expect("a joiner in Persian text only needs a look", repo, c9, c10, 0, ["U+200C"], ["block"])

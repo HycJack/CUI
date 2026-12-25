@@ -199,12 +199,12 @@ def added_lines(base, head, path):
     out = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "-U0",
               base + "..." + head, "--", ":(literal)" + path)
     lines = []
-    num = 0
+    num = 0   # 0 until the first hunk: a "+++" line before it names the file, one after it is an added "++..."
     for raw in out.split(b"\n"):
         if raw.startswith(b"@@"):
             m = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)", raw)
             num = int(m.group(1)) if m else 0
-        elif raw.startswith(b"+") and not raw.startswith(b"+++"):
+        elif num and raw.startswith(b"+"):
             lines.append((num, raw[1:].decode("utf-8", "replace")))
             num += 1
     return lines

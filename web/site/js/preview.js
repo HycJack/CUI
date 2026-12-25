@@ -110,8 +110,14 @@ export class Preview {
     this.sizeCanvas();
     this.bind();
     this.watchContainer();
-    // paint the warm-up frame right away, then go live
-    this.paint();
+    // paint the warm-up frame right away (or build one when warmup is 0), then go live
+    const dd = x.inst_draw_data ? x.inst_draw_data(this.inst) : 0;
+    if (!dd || !x.dd_width(dd) || !x.dd_height(dd)) {
+      x.inst_frame(this.inst, 0, this.gl ? 0 : 1);
+      this.paint(true);
+    } else {
+      this.paint();
+    }
     live.add(this);
     this.observe();
     schedule();
@@ -280,8 +286,10 @@ export class Preview {
     } else {
       if (!built) x.inst_paint(this.inst);
       const px = this.mod.pixels(this.inst);
-      if (this.canvas.width !== px.w || this.canvas.height !== px.h) { this.canvas.width = px.w; this.canvas.height = px.h; }
-      this.ctx2d.putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
+      if (this.ctx2d && px.w > 0 && px.h > 0) {
+        if (this.canvas.width !== px.w || this.canvas.height !== px.h) { this.canvas.width = px.w; this.canvas.height = px.h; }
+        this.ctx2d.putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
+      }
       this.stats.paint = x.inst_paint_ms(this.inst);
     }
     this.stats.tris = x.inst_triangles ? (this.gl ? Math.round(x.dd_index_count(x.inst_draw_data(this.inst)) / 3) : x.inst_triangles(this.inst)) : 0;

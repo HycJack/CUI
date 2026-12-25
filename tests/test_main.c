@@ -13718,59 +13718,181 @@ static void test_photo(void) {
     cui_destroy(ui);
 }
 
-/* ---- wheel areas inside a moved node ---- */
-/* A carousel draws its slides moved by the slide row's translation; a wheel area must be where the
- * component is drawn, not where it was laid out. */
-typedef struct { cui_texture tex; cui_image_view view[2]; int slide; cui_id wheel; int takes; } moved_wheel;
-static void paint_moved_wheel(cui_ctx *ui, cui_rect r, void *user) { cui_wheel_region(ui, *(const cui_id *)user, r); }
-static void build_moved_wheel(cui_ctx *ui, void *u) {
-    moved_wheel *m = u;
-    cui_carousel(ui, "photos", 2, &m->slide, .height = 300, .no_arrows = true) {
-        cui_carousel_slide(ui) { cui_image_viewer(ui, "photo-1", m->tex, 1000, 500, &m->view[0], .width = CUI_PX(500), .height = CUI_PX(300), .no_toolbar = true); }
-        cui_carousel_slide(ui) {
-            cui_row(ui) {
-                cui_image_viewer(ui, "photo-2", m->tex, 1000, 500, &m->view[1], .width = CUI_PX(500), .height = CUI_PX(300), .no_toolbar = true);
-                m->wheel = cui_make_id(ui, "canvas-wheel");
-                cui_vec2 d;
-                if (cui_wheel_take(ui, m->wheel, &d)) m->takes++;
-                cui_canvas(ui, "canvas", CUI_PX(200), CUI_PX(300), paint_moved_wheel, &m->wheel, sizeof m->wheel);
+/* ---- controls on the slides of a carousel ---- */
+/* Every slide holds the same controls at the same place, so the same pointer script must do the same on
+ * each: what reads the pointer against a control's rectangle, or is placed by one, follows the slide. */
+typedef struct {
+    int slide, count;
+    float vol[3], from[3], to[3];
+    char text[3][64];
+    int choice[3];
+    cui_rect slider, field, select, car;   /* of the slide in view */
+    cui_rect caret;                        /* the last one reported for an input method */
+} car_ctx;
+static car_ctx *g_car;
+static void car_caret(void *user, cui_rect r) { (void)user; if (g_car) g_car->caret = r; }
+static void build_car(cui_ctx *ui, void *u) {
+    car_ctx *c = u;
+    static const char *const sizes[] = { "Small", "Medium", "Large" };
+    cui_column(ui, .pad = 20, .width = CUI_FILL) {
+        cui_carousel(ui, "car", c->count, &c->slide, .height = 320, .no_arrows = true) {
+            for (int k = 0; k < c->count; k++) cui_carousel_slide(ui) {
+                cui_push_id_int(ui, k);
+                cui_column(ui, .pad = 24, .gap = 16, .width = CUI_FILL) {
+                    cui_slider(ui, "Volume", &c->vol[k], 0, 100);
+                    if (k == c->slide) c->slider = cui_last_rect(ui);
+                    cui_input(ui, "name", c->text[k], sizeof c->text[k]);
+                    if (k == c->slide) c->field = cui_last_rect(ui);
+                    cui_select(ui, "size", sizes, 3, &c->choice[k], .width = CUI_PX(200));
+                    if (k == c->slide) c->select = cui_last_rect(ui);
+                }
+                cui_pop_id(ui);
             }
         }
+        c->car = cui_last_rect(ui);
+    }
+}
+static void test_carousel_controls(void) {
+    printf("carousel: a slider, a text field and a select work the same on every slide\n");
+    static const struct { float w, scale; } views[] = { { 800, 1 }, { 733.4f, 1.5f } };
+    for (int v = 0; v < 2; v++) {
+        car_ctx first = { 0 };
+        for (int k = 0; k < 3; k++) {
+            cui_ctx *ui = new_ctx();
+            cui_set_viewport(ui, views[v].w, 600, views[v].scale);
+            cui_set_platform(ui, &(cui_platform_iface){ .set_text_input_rect = car_caret });
+            car_ctx c = { .slide = k, .count = 3, .text = { "one two three", "one two three", "one two three" } };
+            g_car = &c;
+            run(ui, build_car, &c, 4);
+            if (k == 0) first = c;
+            /* the rectangle an app reads is where the control is drawn, to half a pixel */
+            CHECK_NEAR(c.slider.x, first.slider.x, 0.5);
+            CHECK_NEAR(c.slider.y, first.slider.y, 0.01);
+            CHECK(c.slider.x >= c.car.x && c.slider.x + c.slider.w <= c.car.x + c.car.w);
+            /* the slider jumps to the pointer and follows it */
+            const float sy = first.slider.y + first.slider.h - 8;
+            click_at(ui, build_car, &c, first.slider.x + first.slider.w * 0.25f, sy);
+            c.from[k] = c.vol[k];
+            CHECK(c.from[k] > 20 && c.from[k] < 30);
+            drag2(ui, build_car, &c, first.slider.x + first.slider.w * 0.25f, sy, first.slider.x + first.slider.w * 0.75f, sy, 4);
+            c.to[k] = c.vol[k];
+            CHECK(c.to[k] > 70 && c.to[k] < 80);
+            CHECK(c.slide == k);   /* it was the slider's drag, not the carousel's */
+            /* a click in the text puts the caret there, and an input method's window beside it */
+            click_at(ui, build_car, &c, first.field.x + 45, first.field.y + first.field.h / 2);
+            cui_input_text(ui, "|");
+            run(ui, build_car, &c, 2);
+            CHECK(c.text[k][0] != '|' && strchr(c.text[k], '|') && c.text[k][strlen(c.text[k]) - 1] != '|');
+            CHECK(c.caret.x > first.field.x && c.caret.x < first.field.x + 80);
+            /* the list opens under the select: a click on its third row */
+            click_at(ui, build_car, &c, first.select.x + 60, first.select.y + first.select.h / 2);
+            run(ui, build_car, &c, 3);
+            click_at(ui, build_car, &c, first.select.x + 60, first.select.y + first.select.h + 6 + 34 * 2.5f);
+            CHECK(c.choice[k] == 2);
+            if (k == 0) first = c;
+            CHECK_NEAR(c.from[k], first.from[0], 0.2);
+            CHECK_NEAR(c.to[k], first.to[0], 0.2);
+            CHECK(!strcmp(c.text[k], first.text[0]));
+            CHECK_NEAR(c.caret.x, first.caret.x, 1);
+            CHECK_NEAR(c.caret.y, first.caret.y, 0.01);
+            g_car = NULL;
+            cui_destroy(ui);
+        }
+    }
+    /* a drag on the slide itself: its controls' rectangles stay under the pointer all the way */
+    cui_ctx *ui = new_ctx();
+    car_ctx c = { .slide = 1, .count = 3 };
+    run(ui, build_car, &c, 4);
+    const cui_rect rest = c.slider;
+    const float y = c.car.y + 280;
+    cui_input_mouse_move(ui, 600, y);
+    run(ui, build_car, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_car, &c, 1);
+    for (int dx = -50; dx >= -200; dx -= 50) {
+        cui_input_mouse_move(ui, 600.0f + (float)dx, y);
+        run(ui, build_car, &c, 2);
+        CHECK_NEAR(c.slider.x, rest.x + (float)dx, 0.51);
+    }
+    cui_input_mouse_move(ui, 100, y);
+    run(ui, build_car, &c, 2);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_car, &c, 3);
+    CHECK(c.slide == 2);
+    CHECK_NEAR(c.slider.x, rest.x, 0.5);
+    cui_destroy(ui);
+}
+
+/* ---- wheel areas inside a moved node ---- */
+/* The slides of a carousel and the content of an opened swipe row are drawn away from where the row they
+ * sit in begins; a wheel area must be where the component is drawn. The swipe row draws its content with a
+ * translation, which its rectangles don't have. */
+typedef struct { cui_texture tex; cui_image_view view[2]; int slide; bool swipe; cui_id wheel; int takes; cui_rect photo, canvas; } moved_wheel;
+static void paint_moved_wheel(cui_ctx *ui, cui_rect r, void *user) { cui_wheel_region(ui, *(const cui_id *)user, r); }
+static void moved_wheel_pair(cui_ctx *ui, moved_wheel *m) {
+    cui_image_viewer(ui, "photo-2", m->tex, 1000, 500, &m->view[1], .width = CUI_PX(500), .height = CUI_PX(300), .no_toolbar = true);
+    m->wheel = cui_make_id(ui, "canvas-wheel");
+    cui_vec2 d;
+    if (cui_wheel_take(ui, m->wheel, &d)) m->takes++;
+    cui_canvas(ui, "canvas", CUI_PX(200), CUI_PX(300), paint_moved_wheel, &m->wheel, sizeof m->wheel);
+}
+static void build_moved_wheel(cui_ctx *ui, void *u) {
+    moved_wheel *m = u;
+    if (m->swipe) {
+        static const cui_swipe_action acts[] = { { CUI_ICON_ARCHIVE, "Archive", CUI_TONE_INFO }, { CUI_ICON_TRASH_2, "Delete", CUI_TONE_DANGER } };
+        cui_swipe_item_begin(ui, "row", NULL, 0, acts, 2);
+        moved_wheel_pair(ui, m);
+        m->photo = cui_get_rect(ui, cui_make_id(ui, "photo-2"));
+        m->canvas = cui_get_rect(ui, cui_make_id(ui, "canvas"));
+        cui_swipe_item_end(ui);
+        return;
+    }
+    cui_carousel(ui, "photos", 2, &m->slide, .height = 300, .no_arrows = true) {
+        cui_carousel_slide(ui) { cui_image_viewer(ui, "photo-1", m->tex, 1000, 500, &m->view[0], .width = CUI_PX(500), .height = CUI_PX(300), .no_toolbar = true); }
+        cui_carousel_slide(ui) { cui_row(ui) moved_wheel_pair(ui, m); }
     }
 }
 static void test_wheel_in_moved_node(void) {
-    printf("wheel areas and zoom anchors follow their node's translation (a carousel's second slide)\n");
+    printf("wheel areas and zoom anchors are where their component is drawn (carousel slides, an opened swipe row)\n");
     static unsigned char px[64 * 64 * 4];
     memset(px, 200, sizeof px);
-    for (int start = 0; start < 2; start++) {
+    for (int where = 0; where < 3; where++) {   /* the first slide, the second, the swipe row */
         cui_ctx *ui = new_ctx();
-        moved_wheel m = { .slide = start };
+        const int at = where > 0;               /* which of the two views is shown */
+        moved_wheel m = { .slide = at, .swipe = where == 2 };
         m.tex = cui_image_create(ui, 64, 64, px);
         run(ui, build_moved_wheel, &m, 3);
-        const cui_rect car = rect_of(ui, cui_make_id(ui, "photos"));
-        const cui_rect p1 = rect_of(ui, cui_make_id(ui, "photo-1")), p2 = rect_of(ui, cui_make_id(ui, "photo-2"));
-        if (start == 1) CHECK(p2.x > car.x + car.w);   /* laid out outside the carousel, drawn inside it */
-        /* the shown photo is drawn where the first slide's is laid out; the pointer a quarter in */
-        const cui_rect shown = start ? (cui_rect){ p1.x, p2.y, p2.w, p2.h } : p1;
-        const float mx = shown.x + shown.w * 0.25f, my = shown.y + shown.h * 0.5f;
+        cui_rect shown = rect_of(ui, cui_make_id(ui, at ? "photo-2" : "photo-1")), canvas = rect_of(ui, cui_make_id(ui, "canvas"));
+        if (where < 2) CHECK_NEAR(shown.x, rect_of(ui, cui_make_id(ui, "photos")).x, 0.01);
+        else {
+            /* a sideways swipe over the row's edge uncovers its two actions, 76 points each */
+            cui_input_mouse_move(ui, 5, 5);
+            run(ui, build_moved_wheel, &m, 2);
+            cui_input_scroll(ui, -4, 0);
+            run(ui, build_moved_wheel, &m, 20);
+            shown = m.photo; canvas = m.canvas;
+            CHECK(shown.w == 500 && shown.x > 0);   /* laid out as in the closed row, drawn 152 to the left */
+            shown.x -= 152; canvas.x -= 152;
+        }
+        const float mx = shown.x + shown.w * 0.4f, my = shown.y + shown.h * 0.5f;
         const float fit = fminf(shown.w / 1000, shown.h / 500);
         const float ix = 500 + (mx - (shown.x + shown.w / 2)) / fit;   /* the image point under it */
         cui_input_mouse_move(ui, mx, my);
         run(ui, build_moved_wheel, &m, 2);
         cui_input_scroll(ui, 0, 1);
         run(ui, build_moved_wheel, &m, 3);
-        const cui_image_view v = m.view[start];
+        const cui_image_view v = m.view[at];
         CHECK(v.zoom > fit * 1.1f);
-        CHECK(m.view[1 - start].zoom == 0);
+        CHECK(m.view[1 - at].zoom == 0);
         CHECK_NEAR(v.cx + (mx - (shown.x + shown.w / 2)) / v.zoom, ix, 1.0);   /* it zoomed around the pointer */
         /* a double-click shows 100% around the pointer, too */
         click_at(ui, build_moved_wheel, &m, mx, my);
         click_at(ui, build_moved_wheel, &m, mx, my);
         run(ui, build_moved_wheel, &m, 3);
-        CHECK_NEAR(m.view[start].zoom, 1, 1e-4);
-        CHECK_NEAR(m.view[start].cx + (mx - (shown.x + shown.w / 2)), ix, 1.0);
-        if (start == 1) {                               /* over the canvas next to it: its wheel region takes it */
-            cui_input_mouse_move(ui, car.x + 600, car.y + 150);
+        CHECK_NEAR(m.view[at].zoom, 1, 1e-4);
+        CHECK_NEAR(m.view[at].cx + (mx - (shown.x + shown.w / 2)), ix, 1.0);
+        if (at) {                               /* over the canvas next to it: its wheel region takes it */
+            cui_input_mouse_move(ui, canvas.x + 5, canvas.y + 150);
             run(ui, build_moved_wheel, &m, 2);
             cui_input_scroll(ui, 0, 1);
             run(ui, build_moved_wheel, &m, 3);
@@ -15255,6 +15377,7 @@ int main(void) {
     test_month();
     test_tour();
     test_photo();
+    test_carousel_controls();
     test_wheel_in_moved_node();
     test_files();
     test_fs_list_full_names();

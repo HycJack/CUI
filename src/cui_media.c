@@ -103,11 +103,15 @@ bool cui_carousel_begin(cui_ctx *ui, const char *id_str, int count, int *index, 
     if (r.hovered) cui__set_cursor(ui, st->dragging ? CUI_CURSOR_MOVE : CUI_CURSOR_ARROW);
     cui__open(ui, view);
     /* the track of slides is a layer inside the clipped view: it never sets the view's minimum
-       width, so the carousel fits a phone and every slide takes the width the view has */
-    int row = cui__absolute(ui, 0, 0, 0, b->count * stride, h);
+       width, so the carousel fits a phone and every slide takes the width the view has.
+       It moves by its position, in whole pixels, so the rectangles in a slide are where the slide is
+       drawn, for the pointer, popovers and the text caret; tx, which moves only the picture, adds the
+       rest of a pixel for a smooth glide */
+    float off = st->pos.x * stride, whole = roundf(off * ui->scale) / ui->scale;
+    int row = cui__absolute(ui, 0, -whole, 0, b->count * stride, h);
     cui_node *rn = &ui->nodes[row];
     rn->dir = CUI_ROW; rn->gap = gap;
-    rn->tx = -st->pos.x * stride;
+    rn->tx = whole - off;
     cui__open(ui, row);
     b->row = row;
     cui__focus_ring(ui, view, r.focus_visible ? 1.0f : 0.0f);
