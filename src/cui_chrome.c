@@ -961,7 +961,6 @@ void cui_status_bar_progress_ex(cui_ctx *ui, float value, const cui_status_progr
 /* Title bar                                                                */
 /* ------------------------------------------------------------------------ */
 
-#define CUI__TITLE_BAR_H 40.0f
 #define CUI__WINDOW_BUTTON_W 46.0f   /* as wide as the system's own on Windows */
 #define CUI__TITLE_BARS (int)(sizeof ((cui__title_bar_list *)0)->bars / sizeof (cui_id))
 
@@ -1047,6 +1046,23 @@ static void cui__title_bar_segment(cui_ctx *ui, cui_id id) {
     if (now->count < CUI__TITLE_BARS) now->bars[now->count++] = id;
 }
 
+/* The room a segment leaves in this frame, for where it was in the last one. A segment that is
+ * new, or that is now first or no longer first, moved: the first one is taken to start at the
+ * window's edge. cui__title_bar_settle corrects what turns out wrong. */
+static float cui__title_bar_leave_room(cui_ctx *ui, cui_id id, cui_rect buttons) {
+    cui__title_bar_list *now = &ui->title_bar.now;
+    const cui__title_bar_list *before = &ui->title_bar.before;
+    bool first = now->bars[0] == id;
+    bool was_first = before->frame + 1 == ui->frame && before->bars[0] == id;
+    cui_rect bar = cui__prev_rect(ui, id);
+    if (!cui__has_prev_rect(ui, id) || first != was_first)
+        bar = (cui_rect){ first ? 0 : buttons.x + buttons.w, 0, ui->vw, CUI__TITLE_BAR_H };
+    float room = cui__title_bar_room(bar, buttons);
+    now->system_buttons = buttons;
+    for (int k = 0; k < now->count; k++) if (now->bars[k] == id) now->room[k] = room;
+    return room;
+}
+
 void cui_title_bar_begin(cui_ctx *ui, const char *id_str, const cui_title_bar_opts *o) {
     cui_title_bar_opts d;
     memset(&d, 0, sizeof d);
@@ -1054,7 +1070,7 @@ void cui_title_bar_begin(cui_ctx *ui, const char *id_str, const cui_title_bar_op
     cui__title_bar_build *b = cui__frame_alloc(ui, sizeof *b);
     memset(b, 0, sizeof *b);
     bool custom = ui->platform.window_frame && ui->platform.window_frame(ui->platform.user, &b->frame);
-    b->buttons = custom && !o->no_window_buttons;
+    b->buttons = custom && !o->no_window_buttons && !b->frame.system_buttons;
     b->dim = custom && !ui->window_focused;
     ui->building.title_bar = b;
 
@@ -1063,6 +1079,7 @@ void cui_title_bar_begin(cui_ctx *ui, const char *id_str, const cui_title_bar_op
     int bar = cui__bar_row(ui, id, 0, 0, !o->no_border, false);
     ui->nodes[bar].h = CUI_PX(CUI__TITLE_BAR_H);
     ui->nodes[bar].gap = 0;
+    if (custom && b->frame.system_buttons) ui->nodes[bar].room_left = cui__title_bar_leave_room(ui, id, b->frame.system_buttons_rect);
     cui__open(ui, bar);
     cui_push_id(ui, id_str);
 
@@ -1300,7 +1317,7 @@ static void cui__dtf_scroll_strip(cui__dtf *f, cui_scroll_state *ss) {
         }
     }
     if (shown_sel >= 0) st->last_sel = shown_sel + 1;
-    if (ui->scroll_dy != 0 && ui->scroll_dx == 0 && ss->content_w > ss->view_w + 0.5f) {
+    if (ui->scroll_dy != 0 && ui->scroll_dx == 0 && cui__scroll_reaches(ui, f->sid) && ss->content_w > ss->view_w + 0.5f) {
         cui_rect vr = cui__prev_rect(ui, f->sid);
         if (vr.w > 0 && cui__rect_contains(vr, ui->mx, ui->my)) {
             ss->tx -= ui->scroll_dy * 44;

@@ -239,7 +239,14 @@ void cui_gpu_destroy(cui_gpu_renderer *r) {
     free(r);
 }
 
-/* window: the NSWindow; its content view shows the Metal layer */
+/* The view that shows the Metal layer: the one CUI's own window has in its content view, or else the content
+ * view itself. A view that hosts a layer must not have views in it. */
+static NSView *cui__mtl_host(NSWindow *w) {
+    for (NSView *v in w.contentView.subviews) if ([v isKindOfClass:NSClassFromString(@"CUIView")]) return v;
+    return w.contentView;
+}
+
+/* window: the NSWindow */
 cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
     @autoreleasepool {
         NSWindow *nsw = (__bridge NSWindow *)window;
@@ -265,8 +272,9 @@ cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
         /* a resize shows the last frame at the top left until the next is drawn, not stretched */
         layer.contentsGravity = kCAGravityTopLeft;
         layer.actions = @{ @"contents" : [NSNull null], @"bounds" : [NSNull null], @"position" : [NSNull null] };
-        nsw.contentView.layer = layer;      /* layer first: the view hosts it, AppKit does not draw into it */
-        nsw.contentView.wantsLayer = YES;
+        NSView *host = cui__mtl_host(nsw);
+        host.layer = layer;      /* layer first: the view hosts it, AppKit does not draw into it */
+        host.wantsLayer = YES;
         w.layer = layer;
         w.textures = [NSMutableDictionary dictionary];
         w.slots = @[ [[CUIMetalSlot alloc] init], [[CUIMetalSlot alloc] init], [[CUIMetalSlot alloc] init] ];

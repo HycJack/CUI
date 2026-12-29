@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool gallery_system_theme;
+
 static void section(cui_ctx *ui, const char *title, const char *desc) {
     /* more room above a heading than below it, so it reads as the start of what follows */
     cui_column(ui, .gap = 4, .pad_top = 18) {
@@ -25,7 +27,6 @@ static void page_actions(cui_ctx *ui) {
         { CUI_ICON_THUMBS_UP, 12, true }, { CUI_ICON_HEART, 4, false }, { CUI_ICON_ROCKET, 7, false }, { CUI_ICON_SMILE, 2, false },
     };
     static int dial_choice = -1;
-    static int theme_mode = -1;
     static int deleted;
     static int split_choice = -1;
 
@@ -68,8 +69,9 @@ static void page_actions(cui_ctx *ui) {
 
     section(ui, "Theme", "A compact switcher and a single toggle that morphs between sun and moon.");
     cui_row(ui, .gap = 16, .wrap = true) {
-        cui_theme_switcher(ui, &theme_mode, true);
-        cui_theme_toggle(ui);
+        int mode = gallery_system_theme ? 2 : 0;   /* unless it is 2, the switcher shows the theme in use */
+        if (cui_theme_switcher(ui, &mode, true)) gallery_system_theme = mode == 2;
+        if (cui_theme_toggle(ui)) gallery_system_theme = false;
     }
 
     section(ui, "User menu", "Account trigger for sidebars and headers.");
@@ -84,11 +86,12 @@ static void page_actions(cui_ctx *ui) {
     }
 
     section(ui, "Swipe actions", "Drag a row sideways or swipe with two fingers.");
-    cui_card(ui, .pad = 6, .gap = 6) {
+    cui_column(ui, .width = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border = 1, .radius = 10, .clip = true) {
         static const cui_swipe_action left[] = { { CUI_ICON_CHECK, "Done", CUI_TONE_SUCCESS } };
         static const cui_swipe_action right[] = { { CUI_ICON_ARCHIVE, "Archive", CUI_TONE_INFO }, { CUI_ICON_TRASH_2, "Delete", CUI_TONE_DANGER } };
         static const char *titles[] = { "Review the design tokens", "Reply to Jonas about the release", "Book the offsite venue" };
         for (int i = 0; i < 3; i++) {
+            if (i) cui_separator(ui);
             cui_push_id_int(ui, i);
             cui_swipe_item_begin(ui, "row", left, 1, right, 2);
             cui_icon(ui, CUI_ICON_CIRCLE, 16, CUI_COLOR_TEXT_MUTED);
@@ -681,7 +684,7 @@ static void page_social(cui_ctx *ui) {
             for (int k = 0; k < 3; k++) {
                 int idx = (deck + k) % 5;
                 cui_card_stack_item(ui, k) {
-                    cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_RGB(cols[idx]), .radius = 25, .pad = 20, .justify = CUI_JUSTIFY_END, .gap = 4) {
+                    cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_RGB(cols[idx]), .radius = 18, .pad = 20, .justify = CUI_JUSTIFY_END, .gap = 4) {
                         cui_text(ui, names[idx], .font = CUI_FONT_DISPLAY, .size = 22, .color = CUI_RGB(0xffffff));
                         cui_text(ui, "Swipe right to save", .size = 13, .font = CUI_FONT_MEDIUM, .color = CUI_RGBA(0xfffffff0));
                     }
@@ -791,19 +794,22 @@ static void page_planning(cui_ctx *ui) {
         snprintf(dur, sizeof dur, "%d days", tasks[tk].end - tasks[tk].start);
         cui_toast(ui, tasks[tk].name, .description = tasks[tk].milestone ? "Milestone" : dur);
     }
-    section(ui, "Month calendar", "Bars for days off and trips, timed events in time order, +N more when a day is full.");
+    section(ui, "Month calendar", "Bars for days off and trips, timed events in time order, +N more when a day is full. Drag events to another day.");
     static cui_date month, picked;
     cui_date now = cui_date_today();
     int base = cui_date_to_days((cui_date){ now.year, now.month, 1 });
     static cui_month_event mev[12];
+    static int shift[12];   /* the days each event was dragged by */
     static const char *const titles[12] = { "Standup", "Design review", "Offsite", "1:1", "Release", "Planning",
                                             "Customer call", "Lunch", "Retro", "Holiday", "Demo", "Board meeting" };
     for (int k = 0; k < 12; k++) {
         bool span = k == 2 || k == 9;
-        mev[k] = (cui_month_event){ titles[k], cui_date_from_days(base + (k * 5) % 27), span ? cui_date_from_days(base + (k * 5) % 27 + 2) : (cui_date){ 0 },
+        int day = base + (k * 5) % 27 + shift[k];
+        mev[k] = (cui_month_event){ titles[k], cui_date_from_days(day), span ? cui_date_from_days(day + 2) : (cui_date){ 0 },
                                     9.0f + (float)(k % 8), span || k == 4, (cui_tone)(1 + k % 8) };
     }
-    cui_month_result mr = cui_month_calendar(ui, "month", &month, mev, 12, .selected = &picked);
+    cui_month_result mr = cui_month_calendar(ui, "month", &month, mev, 12, .selected = &picked, .movable = true);
+    if (mr.moved >= 0) shift[mr.moved] += mr.moved_days;
     if (mr.event >= 0) cui_toast(ui, mev[mr.event].title, .description = "Opened from the month calendar");
 }
 
@@ -1732,7 +1738,7 @@ static void page_instruments(cui_ctx *ui) {
     snprintf(big, sizeof big, "%.0f", bed);
 
     section(ui, "Readouts", "A label, a value with its unit, and a line of context, in the monospaced font.");
-    cui_row(ui, .gap = 40, .wrap = true, .align = CUI_ALIGN_END) {
+    cui_row(ui, .gap = 40, .wrap = true, .align = CUI_ALIGN_BASELINE) {
         cui_readout(ui, "AT BED", big, .unit = "MG", .size = CUI_SIZE_LG, .accent = bed > 50, .detail = bed > 50 ? "OVER THE 50 MG LINE" : "UNDER THE 50 MG LINE");
         cui_readout(ui, "PEAK", peak_mg, .unit = "MG", .detail = peak_time);
         cui_readout(ui, "CUPS", count == 1 ? "1" : count == 2 ? "2" : count == 3 ? "3" : count == 4 ? "4" : "5+", .size = CUI_SIZE_SM, .detail = "95 MG EACH");

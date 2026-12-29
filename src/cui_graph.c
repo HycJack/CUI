@@ -622,8 +622,12 @@ static void cui__paint_graph_view(cui_ctx *ui, cui_node *n, void *data) {
     if (p->focus > 0.01f) cui__draw_focus_ring(ui, r, CUI_CORNERS(ui->theme.radius_panel), p->focus);
 }
 
-/* the wheel goes to the graph while the pointer is over its visible part */
-static void cui__paint_gv_wheel(cui_ctx *ui, cui_node *n, void *data) { cui__paint_wheel_hit(ui, *(cui_id *)data, n->rect); }
+/* the wheel and a pinch go to the graph while the pointer is over its visible part */
+typedef struct { cui_id id; bool disabled; } cui__gv_wheel;
+static void cui__paint_gv_wheel(cui_ctx *ui, cui_node *n, void *data) {
+    const cui__gv_wheel *w = data;
+    cui__paint_zoom_hit(ui, w->id, n->rect, w->disabled);
+}
 
 static int cui__gv_hit(const cui__gv_state *s, cui_rect R, float mx, float my) {
     for (int v = s->n - 1; v >= 0; v--) {
@@ -698,6 +702,8 @@ cui_graph_result cui_graph_view_ex(cui_ctx *ui, const char *id_str, const cui_gr
     if (!has_rect) ui->animating = true;   /* fit once the size is known */
     cui_interact bi = cui__interact(ui, id, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
     if (has_rect) {
+        float pinch = cui__take_pinch(ui, wid);
+        if (pinch != 1) { cui_vec2 p = cui__wheel_point(ui, wid); cui__gv_zoom_at(s, s->zoom * pinch, p.x - R.x, p.y - R.y); }
         if (ui->scroll_target == wid && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
             if (ui->scroll_dx != 0 || (ui->mods & CUI_MOD_SHIFT)) { s->px += (ui->scroll_dx != 0 ? ui->scroll_dx : ui->scroll_dy) * 40; }
             else { cui_vec2 p = cui__wheel_point(ui, wid); cui__gv_zoom_at(s, s->zoom * powf(1.12f, ui->scroll_dy), p.x - R.x, p.y - R.y); }
@@ -717,7 +723,7 @@ cui_graph_result cui_graph_view_ex(cui_ctx *ui, const char *id_str, const cui_gr
             cui__set_cursor(ui, CUI_CURSOR_MOVE);
         }
         if (s->mode && !ui->mdown[0]) {
-            if (s->mode == 1) {
+            if (s->mode == 1 && !ui->release_away) {
                 *sel = s->press_node;
                 if (s->press_node >= 0) { res.clicked = s->press_node; if (bi.double_clicked || ui->click_count >= 2) res.activated = s->press_node; }
             }
@@ -819,8 +825,8 @@ cui_graph_result cui_graph_view_ex(cui_ctx *ui, const char *id_str, const cui_gr
     int wheel = cui__node_new(ui, 0);
     ui->nodes[wheel].w = CUI_FILL; ui->nodes[wheel].h = CUI_FILL;
     ui->nodes[wheel].paint = cui__paint_gv_wheel;
-    cui_id *wp = cui__frame_alloc(ui, sizeof *wp);
-    *wp = wid;
+    cui__gv_wheel *wp = cui__frame_alloc(ui, sizeof *wp);
+    *wp = (cui__gv_wheel){ wid, cui_is_disabled(ui) };
     ui->nodes[wheel].paint_data = wp;
     if (hover >= 0 && ui->active == 0 && nodes[hover].detail) {
         const cui__gv_box *b = &s->box[hover];

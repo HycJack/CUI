@@ -89,6 +89,18 @@ if(CUI_WITH_APP)
     target_link_libraries(cui_test_window_state PRIVATE cui::cui)
     add_test(NAME cui_test_window_state COMMAND cui_test_window_state)
 
+    if(CUI_BACKEND STREQUAL "cocoa")
+        foreach(name pinch closed_view system_theme window_theme title_bar backdrop)
+            add_executable(cui_test_${name}_cocoa test_${name}_cocoa.m)
+            set_source_files_properties(test_${name}_cocoa.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+            target_link_libraries(cui_test_${name}_cocoa PRIVATE cui::cui)
+            add_test(NAME cui_test_${name}_cocoa COMMAND cui_test_${name}_cocoa)
+            set_tests_properties(cui_test_${name}_cocoa PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+        endforeach()
+        set_tests_properties(cui_test_closed_view_cocoa PROPERTIES ENVIRONMENT "MallocScribble=1;CUI_RENDERER=software")
+        set_tests_properties(cui_test_title_bar_cocoa PROPERTIES ENVIRONMENT "CUI_RENDERER=software")
+    endif()
+
     if(CUI_BACKEND STREQUAL "win32")
         add_test(NAME cui_test_window_state_custom_title_bar COMMAND cui_test_window_state --custom-title-bar)
 

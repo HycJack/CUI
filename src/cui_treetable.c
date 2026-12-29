@@ -454,7 +454,7 @@ static bool cui__tt_drag_input(cui_ctx *ui, cui__tt_build *b) {
     b->view_w = view.w;
     cui__tt_find_target(b, view, row0, px, py);
     if (released) {
-        if (st->target >= 0) {
+        if (st->target >= 0 && !ui->release_away) {
             int *d = cui__frame_alloc(ui, sizeof(int) * (size_t)st->drag_n);
             memcpy(d, st->drag, sizeof(int) * (size_t)st->drag_n);
             b->ev.dropped = d;

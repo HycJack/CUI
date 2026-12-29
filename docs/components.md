@@ -213,6 +213,7 @@ You own the buffer; CUI never writes past `cap`. Returns flags: `CUI_CHANGED`, `
 | `icon` | Leading icon |
 | `password` | Masks the text and adds a show/hide button that honors `disabled` |
 | `clearable` | Adds a clear button when not empty (always on for `cui_search`). Hidden for `read_only` fields; `Ctrl+Z` restores the cleared text |
+| `badge`, `badge_tone` | Small tinted badge at the trailing edge of the field (after `suffix`, before trailing action buttons), colored by `badge_tone` (`CUI_TONE_NEUTRAL` by default); `NULL` or empty omits it. Also works on `cui_search` and `cui_textarea` |
 | `autofocus`, `read_only`, `disabled`, `size`, `width` | |
 
 Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home/End, Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
@@ -271,7 +272,7 @@ The title opens the months of the year, and the year at the top of the months op
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/components/calendar-months-dark.png"><img src="images/components/calendar-months.png" alt="Calendar showing the months of 2026"></picture>
 
-Both return true on the frame a day is clicked. `due` is your `cui_date`: a year, a month from 1 to 12 and a day. A year of 0 means no date: the picker then shows `placeholder`, or "Pick a date", and the calendar opens on the current month. The picker writes the date and closes. The library keeps only the month in view and whether days, months or years are shown, under `id`. It starts at the month of the value and after that follows the buttons, so changing the value from code does not turn the page. A calendar that was hidden, such as the picker's when it closes, opens on the days again. `cui_date_today` takes no context and reads the local date from the system clock. For a start and an end, use the date range picker.
+Both return true on the frame a day is clicked. `due` is your `cui_date`: a year, a month from 1 to 12 and a day. A year of 0 means no date: the picker then shows `placeholder`, or "Pick a date", and the calendar opens on the current month. The picker writes the date and closes. Its popup hangs from the start of the field and is as wide as the calendar, however wide the field is. The library keeps only the month in view and whether days, months or years are shown, under `id`. It starts at the month of the value and after that follows the buttons, so changing the value from code does not turn the page. A calendar that was hidden, such as the picker's when it closes, opens on the days again. `cui_date_today` takes no context and reads the local date from the system clock. For a start and an end, use the date range picker.
 
 Keyboard: Enter or Space on the field opens the calendar and Esc closes it. Inside, Tab moves through the title, the arrows and the days, months or years, and Enter picks the focused one. After a month or a year is chosen, the focus is on the title.
 
@@ -293,16 +294,16 @@ Returns true on a frame the value changes. During typing, only a complete finite
 
 ## Color picker
 
-A swatch that opens a saturation and brightness square, a hue bar and preset swatches.
+A swatch that opens a saturation and brightness square, a hue bar, preset swatches and a field for the hex value.
 
 ```c
 static cui_color brand = { 0x77, 0x47, 0xff, 255 };
 cui_color_picker(ui, "brand", &brand);
 ```
 
-Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha. `CUI_RGB(0x7747ff)` builds the same opaque color from a hex number anywhere an expression goes; a `static` needs the braces, because MSVC's C compiler doesn't accept `CUI_RGB` there. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar and eight preset swatches. There is no alpha control and no field to type a hex value into, and a color picked here is always opaque. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
+Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha. `CUI_RGB(0x7747ff)` builds the same opaque color from a hex number anywhere an expression goes; a `static` needs the braces, because MSVC's C compiler doesn't accept `CUI_RGB` there. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar, eight preset swatches and a field with the hex value. Type or paste a color there, as `#7747ff`, `7747FF` or the short `#74f`: six digits apply while you type, three apply on Enter or when the field loses focus, and anything else goes back to the current color. There is no alpha control: the color keeps the alpha it has. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
 
-Keyboard: Enter or Space on the swatch opens the picker and Esc closes it. Inside, the color is picked with the pointer: the square, the hue bar and the presets take no keyboard focus yet.
+Keyboard: Enter or Space on the swatch opens the picker and Esc closes it. Tab goes to the hex field, whose text is then selected. The square, the hue bar and the presets are for the pointer and take no keyboard focus yet.
 
 ## Tabs
 
@@ -392,7 +393,7 @@ cui_context_menu(ui, "file-menu") {                   /* right click on the prev
 }
 ```
 
-Menus open with a short scale and fade from the trigger, close on a click outside, Esc or after choosing. Item options: `icon`, `shortcut`, `danger`, `disabled`, `checked`. Menu options: `icon`, `variant`, `placement`, `width`, `icon_only`. Keyboard: Down opens from the focused trigger, Up/Down move, Enter chooses.
+Menus open with a short scale and fade from the trigger, close on a click outside, Esc or after choosing. Item options: `icon`, `shortcut`, `danger`, `disabled`, `checked`. Menu options: `icon`, `variant`, `placement`, `width`, `icon_only`. A menu grows with its items up to the space inside the window margins, then scrolls inside its panel; the wheel scrolls it, and Up/Down keep the highlighted item in view. A context menu is as wide as its longest item, whatever the width of the component, but at least 180 points and at most the width of the window less 8 points on each side; a longer label is then cut off with an ellipsis. It opens at the pointer, or moves just enough near an edge of the window to stay on screen. Only in a window narrower than 196 points, which has no room for the 180 points and the margins, the menu keeps its 180 points and can reach past the edge. Keyboard: Down opens from the focused trigger, Up/Down move, Enter chooses.
 
 ## Popover
 
@@ -680,7 +681,7 @@ cui_table(ui, "orders", cols, 3, .sort = &sort, .selectable = true, .height = CU
 }
 ```
 
-Cells hold any components. Clicking a sortable header updates `sort` (column and direction); you sort your data. A click on another column sorts by it low to high, or high to low for a column with `descending_first`, as counts, sizes and dates are read; a click on the sorted column reverses it. With `height` the body scrolls under a fixed header, and `cui_table_reveal_row(ui, i)` between the table's begin and end keeps row `i` (counted in `cui_table_row` calls, from 0) in view with the least movement, as [`cui_scroll_reveal`](layout.md#scrolling) does for a list: call it on the frame the selection changes. When the container is narrower than the fixed columns plus 96 points for each flexible one, the table scrolls sideways instead of squeezing cells. `plain` leaves out the table's own surface, border and rounded corners, so it sits on whatever you draw behind it; the header band, the row lines and the focus rings stay, and the sideways fade takes the color of the nearest opaque background around the table. Options: `sort`, `height`, `striped`, `compact`, `selectable`, `plain`.
+Cells hold any components. Clicking a sortable header updates `sort` (column and direction); you sort your data. A click on another column sorts by it low to high, or high to low for a column with `descending_first`, as counts, sizes and dates are read; a click on the sorted column reverses it. With `clearable` set in `cui_table_sort`, a third click clears the sorting instead: `column` becomes -1, and you show the rows in their own order. With `height` the body scrolls under a fixed header, and `cui_table_reveal_row(ui, i)` between the table's begin and end keeps row `i` (counted in `cui_table_row` calls, from 0) in view with the least movement, as [`cui_scroll_reveal`](layout.md#scrolling) does for a list: call it on the frame the selection changes. When the container is narrower than the fixed columns plus 96 points for each flexible one, the table scrolls sideways instead of squeezing cells. `plain` leaves out the table's own surface, border and rounded corners, so it sits on whatever you draw behind it; the header band, the row lines and the focus rings stay, and the sideways fade takes the color of the nearest opaque background around the table. Options: `sort`, `height`, `striped`, `compact`, `selectable`, `plain`.
 
 Group header rows fold the rows under them. `cui_table_group_row(ui, &open)` begins a row as `cui_table_row` does, with a chevron at the start of its first cell; the cells you add after it hold the group's name and its totals, in the same columns as its rows. Add the group's rows only while `open` is true. A focused group row takes the keys it acts on, Left, Right, Enter and Space, also when `open` was already as asked, so a shortcut your app checks with `cui_key_pressed` after the table does not act on the same key. Ctrl, Alt and Super chords do not fold the group and are left for your shortcuts.
 

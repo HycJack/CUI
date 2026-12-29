@@ -316,7 +316,7 @@ bool cui_kanban_end(cui_ctx *ui, cui_kanban_move *move) {
             st->kbd = st->kdrop = false;
         }
     } else if (st->drag_card >= 0 && !ui->mdown[0]) {
-        if (b->target_col >= 0) {
+        if (b->target_col >= 0 && !ui->release_away) {
             dropped = true;
             if (move) { move->card = st->drag_card; move->from_column = st->from_col; move->to_column = b->target_col; move->to_index = b->target_index; }
             /* glide from where it was let go into its new slot */
@@ -442,7 +442,7 @@ static int cui__week_calendar_ex_body(cui_ctx *ui, const char *id_str, cui_date 
             ui->active = id;
             if (!o->read_only) cui__set_cursor(ui, st->mode == 2 ? CUI_CURSOR_RESIZE_NS : CUI_CURSOR_MOVE);
         } else {
-            if (!st->moved) clicked = st->drag - 1;
+            if (!st->moved && !ui->release_away) clicked = st->drag - 1;
             st->drag = 0;
         }
     }
@@ -816,7 +816,7 @@ static int cui__gantt_ex_body(cui_ctx *ui, const char *id_str, cui_gantt_task *t
             ui->active = id;
             cui__set_cursor(ui, st->mode == 1 ? CUI_CURSOR_MOVE : CUI_CURSOR_RESIZE_EW);
         } else {
-            if (!st->moved) clicked = st->drag - 1;
+            if (!st->moved && !ui->release_away) clicked = st->drag - 1;
             st->drag = 0;
         }
     }

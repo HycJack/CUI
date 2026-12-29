@@ -534,6 +534,11 @@ float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, 
     return cui__text_width_raw(ui, cui__resolve_font(ui, font), size, text, len, tabular);
 }
 
+float cui__font_cap_height(cui_ctx *ui, cui_font font, float size) {
+    cui_font_data *fd = cui__fd(ui, cui__resolve_font(ui, font));
+    return fd ? fd->cap_height * size : size * 0.72f;
+}
+
 float cui__font_line_height(cui_ctx *ui, cui_font font, float size) {
     font = cui__resolve_font(ui, font);
     cui_font_data *fd = cui__fd(ui, font);

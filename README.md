@@ -265,7 +265,7 @@ Complete apps in [`examples/`](examples), each a single C file. They run in the 
 | [`notes`](examples/notes.c) | Split view, search, context menus, dialogs, shortcuts, file export |
 | [`settings`](examples/settings.c) | Forms, validation, preferences and a danger zone |
 | [`titlebar`](examples/titlebar.c) | A window that draws its own title bar: a sidebar that reaches into it, search and actions beside the window buttons |
-| [`backdrop`](examples/backdrop.c) | Window backgrounds: the system's window materials, blur and translucency, on Windows |
+| [`backdrop`](examples/backdrop.c) | Window backgrounds: the system's window materials, blur and translucency, on Windows and macOS |
 | [`gallery`](examples/gallery_ui.c) | Every component, light and dark, all accents |
 
 <table>

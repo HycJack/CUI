@@ -8,6 +8,7 @@ The wheel moves the content under the pointer. On the time ruler, a vertical whe
 | `cui_trace_view` | Zoom, including the marker strip | Scroll lanes | Scroll overflowing lanes; otherwise zoom | Pan time | Zoom | Primary drag pans time and lanes; Shift+drag measures; pressing a lane name folds it |
 | `cui_timeline_editor` | Zoom | Scroll tracks | Scroll overflowing tracks; otherwise zoom | Pan time | Zoom | Middle drag pans time and tracks; primary drag still scrubs, selects and edits |
 
+- **A pinch** on a trackpad zooms at the pointer anywhere over the chart, the gutter and overflowing rows included.
 - **Zoom** preserves the time under the pointer unless constrained by the data bounds or time precision. In the gutter it anchors the left edge of the plot. The gutter takes precedence over the ruler in the upper-left corner; a gutter whose rows fit doesn't scroll or zoom.
 - **Pan time** moves the horizontal window without changing its duration. For a gesture with two wheel axes, Ctrl/Cmd and a nonzero vertical delta zoom first. Otherwise Shift pans using whichever delta has the larger magnitude. Without modifiers, a horizontal delta at least as large as the vertical one pans; a predominantly vertical gesture follows the table. Pure horizontal motion pans even with Ctrl held.
 - Only the visible chart, including the ruler, takes the wheel. A disabled chart leaves it to its container. These bindings don't change keyboard, selection or edit commands.

@@ -59,7 +59,7 @@ static bool cui__ios_paused;
 
 /* ---- pending input from the main thread, drained on the app thread ---- */
 
-enum { CUIIOS_MOVE, CUIIOS_DOWN, CUIIOS_UP, CUIIOS_TEXT, CUIIOS_KEY, CUIIOS_REDRAW };
+enum { CUIIOS_MOVE, CUIIOS_DOWN, CUIIOS_UP, CUIIOS_CANCEL, CUIIOS_TEXT, CUIIOS_KEY, CUIIOS_REDRAW };
 
 typedef struct cui__ios_event {
     int kind;
@@ -100,6 +100,10 @@ static void cui__ios_drain(cui_ctx *ui) {
             break;
         case CUIIOS_UP:
             cui_input_mouse_move(ui, e->x, e->y);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            break;
+        case CUIIOS_CANCEL:   /* the system took the gesture: the finger is nowhere, so nothing is clicked */
+            cui_input_mouse_leave(ui);
             cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
             break;
         case CUIIOS_TEXT: cui_input_text(ui, e->utf8); break;
@@ -148,7 +152,7 @@ int cui__plat_system_dark(void) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e {
     (void)t; (void)e;
     cui__ios_event *ev = calloc(1, sizeof *ev);
-    ev->kind = CUIIOS_UP;
+    ev->kind = CUIIOS_CANCEL;
     cui__ios_post(ev);
 }
 

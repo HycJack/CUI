@@ -512,7 +512,7 @@ typedef struct { bool init; } cui__json_state;
 
 /** The bitmap of folded objects and arrays, grown to hold `nodes` bits; growing keeps the bits there. */
 static uint8_t *cui__json_folds(cui_ctx *ui, cui_id id, int nodes) {
-    return cui_state(ui, id ^ CUI__JSON_FOLDS, (size_t)(nodes + 7) / 8);
+    return cui__state_buf(ui, id ^ CUI__JSON_FOLDS, (size_t)(nodes + 7) / 8);
 }
 
 
@@ -601,7 +601,7 @@ static char *cui__jpath(cui_ctx *ui, cui__jparse *p, int node) {
 /** Copies text into the state entry key, grown to fit, and answers it. */
 static const char *cui__json_keep(cui_ctx *ui, cui_id key, const char *text) {
     size_t n = strlen(text);
-    char *b = cui_state(ui, key, n + 1);
+    char *b = cui__state_buf(ui, key, n + 1);
     memcpy(b, text, n + 1);
     return b;
 }
@@ -756,12 +756,12 @@ static bool cui__json_view_ex_body(cui_ctx *ui, const char *id_str, const char *
 const char *cui_json_view_selected_path(cui_ctx *ui, const char *id_str) {
     cui_id id = cui_make_id(ui, id_str);
     cui__json_sel *sel = cui_state(ui, id ^ CUI__JSON_SEL, sizeof *sel);
-    return sel->has ? cui_state(ui, id ^ CUI__JSON_SEL_PATH, 1) : NULL;
+    return sel->has ? cui__state_buf(ui, id ^ CUI__JSON_SEL_PATH, 1) : NULL;
 }
 
 /** The selected node's value as text, or NULL when nothing is selected; see the header. */
 const char *cui_json_view_selected_value(cui_ctx *ui, const char *id_str) {
     cui_id id = cui_make_id(ui, id_str);
     cui__json_sel *sel = cui_state(ui, id ^ CUI__JSON_SEL, sizeof *sel);
-    return sel->has ? cui_state(ui, id ^ CUI__JSON_SEL_VALUE, 1) : NULL;
+    return sel->has ? cui__state_buf(ui, id ^ CUI__JSON_SEL_VALUE, 1) : NULL;
 }

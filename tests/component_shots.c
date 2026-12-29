@@ -49,6 +49,15 @@ SCENE(buttons) {
         cui_icon_button(ui, CUI_ICON_SETTINGS, .tooltip = "Settings");
     }
 }
+static void dense_controls(cui_ctx *ui) {
+    cui_theme *t = cui_theme_get(ui);
+    t->spacing = 0.6f;
+    t->control_md = 28;
+}
+SCENE(buttons_dense) {
+    dense_controls(ui);
+    body_buttons(ui);
+}
 SCENE(segmented) {
     const char *items[] = { "List", "Board", "Timeline" };
     const char *icons[] = { CUI_ICON_LIST, CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_HISTORY };
@@ -78,7 +87,7 @@ SCENE(slider) {
 }
 SCENE(inputs) {
     cui_box(ui, .dir = CUI_GRID, .columns = 2, .min_column_width = 240, .gap = 16, UPTO(620)) {
-        cui_input(ui, "name", s_name, sizeof s_name, .label = "Name");
+        cui_input(ui, "name", s_name, sizeof s_name, .label = "Name", .badge = "Verified", .badge_tone = CUI_TONE_SUCCESS);
         cui_input(ui, "email", s_email, sizeof s_email, .label = "Email", .icon = CUI_ICON_MAIL, .placeholder = "you@company.com", .hint = "Used to sign in and for receipts.");
         cui_input(ui, "pw", s_pw, sizeof s_pw, .label = "Password", .password = true, .error = "Use 8 or more characters.");
         cui_search(ui, "q", s_search, sizeof s_search, .label = "Search");
@@ -1488,6 +1497,10 @@ SCENE(inspector) {
         }
     }
 }
+SCENE(inspector_dense) {
+    dense_controls(ui);
+    body_inspector(ui);
+}
 static cui_log_line g_log_lines[512];
 static char g_log_text[32 * 1024];
 static cui_log_buffer g_log;
@@ -1940,7 +1953,7 @@ SCENE(compare_stack) {
         static const unsigned cols[] = { 0xc8553d, 0x2d3047, 0x5b8e7d };
         cui_card_stack_begin(ui, "deck", 3, &(cui_card_stack_opts){ .width = CUI_PX(240), .height = 200 });
         for (int k = 0; k < 3; k++) cui_card_stack_item(ui, k) {
-            cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_RGB(cols[k]), .radius = 25, .pad = 20, .justify = CUI_JUSTIFY_END, .gap = 4) {
+            cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_RGB(cols[k]), .radius = 18, .pad = 20, .justify = CUI_JUSTIFY_END, .gap = 4) {
                 cui_text(ui, names[k], .font = CUI_FONT_DISPLAY, .size = 22, .color = CUI_RGB(0xffffff));
                 cui_text(ui, "Swipe right to save", .size = 13, .font = CUI_FONT_MEDIUM, .color = CUI_RGBA(0xfffffff0));
             }
@@ -4057,7 +4070,7 @@ SCENE(event_track) {
 }
 
 SCENE(readouts) {
-    cui_row(ui, .gap = 44, .wrap = true, .align = CUI_ALIGN_END) {
+    cui_row(ui, .gap = 44, .wrap = true, .align = CUI_ALIGN_BASELINE) {
         cui_readout(ui, "STILL IN YOU AT 23:00", "54", .unit = "MG", .detail = "UNDER THE LINE BY 00:10", .size = CUI_SIZE_LG);
         cui_readout(ui, "PEAK", "203", .unit = "MG", .detail = "13:06");
         cui_readout(ui, "HALF-LIFE", "5.0", .unit = "H", .detail = "ADULT AVERAGE", .size = CUI_SIZE_SM);
@@ -4867,6 +4880,8 @@ SCENE(selection_bar) { cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENT
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : ".";
     static const scene scenes[] = {
+        { "buttons-dense", scene_buttons_dense, 760, 110, true },
+        { "inspector-dense", scene_inspector_dense, 520, 540, true },
         { "buttons", scene_buttons, 760, 110, true }, { "segmented", scene_segmented, 420, 110, true },
         { "toggles", scene_toggles, 680, 150, true }, { "slider", scene_slider, 480, 170, true },
         { "inputs", scene_inputs, 680, 230, true }, { "textarea", scene_textarea, 540, 200, false },

@@ -352,7 +352,7 @@ static void cui__paint_flame(cui_ctx *ui, cui_node *n, void *data) {
     cui__fl_state *st = p->st;
     cui_rect r = n->rect;
     /* the wheel goes to the graph while the pointer is over its visible part */
-    if (p->sid) cui__paint_wheel_hit(ui, p->sid, r);
+    if (p->sid) cui__paint_zoom_hit(ui, p->sid, r, false);
     float rad = ui->theme.radius_panel;
     float px0 = r.x + CUI__FL_PADX, pw = CUI_MAX(1.0f, r.w - 2 * CUI__FL_PADX);
     double range = p->t1 - p->t0;
@@ -563,10 +563,21 @@ static void cui__fl_wheel_zoom(double *start, double *end, double nr, double u) 
     *start = s; *end = e;
 }
 
-/* The ruler zooms regardless of stack depth; the overflowing body scrolls rows. */
+/* zoom in by z, keeping the time at x where it is */
+static void cui__flf_zoom(cui__flf *f, double z, float x) {
+    double nr = CUI_MAX(f->range / z, f->min_range);
+    nr = CUI_MIN(nr, f->c.dmax - f->c.dmin);
+    double u = CUI_CLAMP((double)(x - f->c.plot_x) / f->c.plot_w, 0.0, 1.0);
+    cui__fl_wheel_zoom(&f->v->start, &f->v->end, nr, u);
+    f->user_moved = true;
+}
+
+/* The ruler zooms regardless of stack depth; the overflowing body scrolls rows. A pinch zooms anywhere. */
 static void cui__flf_wheel(cui__flf *f) {
     cui_ctx *ui = f->ui;
     cui_flame_view *v = f->v;
+    float pinch = cui__take_pinch(ui, f->sid);
+    if (pinch != 1) { cui__flf_zoom(f, pinch, cui__wheel_point(ui, f->sid).x); return; }
     if (!(ui->scroll_target == f->sid && ui->hot_layer == ui->current_layer && (ui->scroll_dx != 0 || ui->scroll_dy != 0))) return;
     double range = f->range;
     cui_vec2 at = cui__wheel_point(ui, f->sid);
@@ -580,11 +591,7 @@ static void cui__flf_wheel(cui__flf *f) {
         v->scroll -= ui->scroll_dy * f->c.row_h * 3.0f;
         cui__fl_clamp_scroll(&f->c, v);
     } else {
-        double z = pow(1.12, (double)ui->scroll_dy);
-        double nr = CUI_MAX(range / z, f->min_range);
-        nr = CUI_MIN(nr, f->c.dmax - f->c.dmin);
-        double u = CUI_CLAMP((double)(at.x - f->c.plot_x) / f->c.plot_w, 0.0, 1.0);
-        cui__fl_wheel_zoom(&v->start, &v->end, nr, u);
+        cui__flf_zoom(f, pow(1.12, (double)ui->scroll_dy), at.x);
     }
     ui->scroll_dx = ui->scroll_dy = 0;
     f->user_moved = true;
@@ -615,7 +622,7 @@ static void cui__flf_pointer(cui__flf *f) {
         cui__set_cursor(ui, CUI_CURSOR_MOVE);
         f->user_moved = true;
         if (!ui->mdown[0]) st->mode = FL_IDLE;
-    } else if (st->mode == FL_PRESS && !ui->mdown[0]) {
+    } else if (st->mode == FL_PRESS && !ui->mdown[0] && !ui->release_away) {
         st->mode = FL_IDLE;
         int h = st->press_hit;
         bool in_rows = st->press_y >= f->c.body_y - CUI__FL_PADY;   /* a click on the ruler keeps the selection */
@@ -1574,7 +1581,7 @@ static void cui__paint_trace(cui_ctx *ui, cui_node *n, void *data) {
     float G = cui__tr_gutter_for(r.w, p->gutter_req), rad = ui->theme.radius_panel;
     float head = CUI__FL_RULER + p->marks_h;
     cui_rect plot = { r.x + G, r.y + head + 1, CUI_MAX(0.0f, r.w - G - 1), CUI_MAX(0.0f, r.h - head - 2) };
-    if (p->wid) cui__paint_wheel_hit(ui, p->wid, r);
+    if (p->wid) cui__paint_zoom_hit(ui, p->wid, r, false);
     float px0 = plot.x + CUI__FL_PADX, pw = CUI_MAX(1.0f, plot.w - 2 * CUI__FL_PADX);
     double range = fp->t1 - fp->t0;
     float k = range > 0 ? (float)(pw / range) : 0;
@@ -1654,10 +1661,22 @@ static double cui__tr_time_at(const cui__trf *f, float x) {
     return f->v->start + (double)(x - f->c.plot_x) / f->c.plot_w * (f->v->end - f->v->start);
 }
 
-/* The time header includes the marker strip. Its intersection with the lane gutter belongs to the gutter. */
+/* zoom in by z, keeping the time at x where it is */
+static void cui__trf_zoom(cui__trf *f, double z, float x) {
+    cui_trace_view *v = f->v;
+    double extent = f->c.dmax - f->c.dmin;
+    double nr = CUI_CLAMP((v->end - v->start) / z, extent * 1e-9, extent);
+    double u = CUI_CLAMP((double)(x - f->c.plot_x) / f->c.plot_w, 0.0, 1.0);
+    cui__fl_wheel_zoom(&v->start, &v->end, nr, u);
+    f->user_moved = true;
+}
+
+/* A pinch zooms anywhere. The time header includes the marker strip. Its intersection with the lane gutter belongs to the gutter. */
 static void cui__trf_wheel(cui__trf *f) {
     cui_ctx *ui = f->ui;
     cui_trace_view *v = f->v;
+    float pinch = cui__take_pinch(ui, f->wid);
+    if (pinch != 1) { cui__trf_zoom(f, pinch, cui__wheel_point(ui, f->wid).x); return; }
     if (!(ui->scroll_target == f->wid && ui->hot_layer == ui->current_layer && (ui->scroll_dx != 0 || ui->scroll_dy != 0))) return;
     double range = v->end - v->start;
     cui_vec2 at = cui__wheel_point(ui, f->wid);
@@ -1666,11 +1685,7 @@ static void cui__trf_wheel(cui__trf *f) {
     bool overflow = f->c.rows * f->c.row_h > f->c.body_h + 0.5f;
     cui__chart_action action = cui__chart_wheel(ui, gutter || (body && overflow));
     if (action == CUI__CHART_ZOOM) {
-        double z = pow(1.12, (double)ui->scroll_dy);
-        double extent = f->c.dmax - f->c.dmin;
-        double nr = CUI_CLAMP(range / z, extent * 1e-9, extent);
-        double u = CUI_CLAMP((double)(at.x - f->c.plot_x) / f->c.plot_w, 0.0, 1.0);
-        cui__fl_wheel_zoom(&v->start, &v->end, nr, u);
+        cui__trf_zoom(f, pow(1.12, (double)ui->scroll_dy), at.x);
     } else if (action == CUI__CHART_PAN) {
         float dl = cui__chart_pan_delta(ui);
         double dt = (double)dl * 40.0 / f->c.plot_w * range;
@@ -1720,7 +1735,7 @@ static void cui__trf_pointer(cui__trf *f) {
         cui__set_cursor(ui, CUI_CURSOR_MOVE);
         f->user_moved = true;
         if (!ui->mdown[0]) st->mode = TR_IDLE;
-    } else if (st->mode == TR_PRESS && !ui->mdown[0]) {
+    } else if (st->mode == TR_PRESS && !ui->mdown[0] && !ui->release_away) {
         st->mode = TR_IDLE;
         int h = st->press_hit;
         *f->sel = h;

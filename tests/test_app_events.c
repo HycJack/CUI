@@ -1,4 +1,4 @@
-/* A window close request ends the loop or, intercepted, waits for the app. */
+/* A window close request ends the loop or, intercepted, waits for the app. With GLFW, also which way a wheel scrolls. */
 #define _POSIX_C_SOURCE 200809L
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -133,6 +133,31 @@ static bool test_idle_close(cui_app *app) {
 }
 #endif
 
+#ifdef CUI_EVENTS_GLFW
+/** Keep the last scroll that the window passed on. */
+static bool on_scroll(cui_ctx *ui, const cui_input_event *event, void *user) {
+    (void)ui;
+    if (event->kind == CUI_INPUT_SCROLL) *(cui_vec2 *)user = event->delta;
+    return false;
+}
+
+/** GLFW counts a wheel that goes up or to the left as positive, on every system, and so does CUI. */
+static void test_scroll(cui_app *app) {
+    GLFWwindow *win = cui_app_native_window(app);
+    GLFWscrollfun scroll = glfwSetScrollCallback(win, NULL);
+    expect(scroll != NULL, "the window listens to the wheel");
+    if (!scroll) return;
+    glfwSetScrollCallback(win, scroll);
+    cui_vec2 got = { 0 };
+    cui_set_input_hook(cui_app_ui(app), on_scroll, &got);
+    scroll(win, 0, 1);
+    expect(got.x == 0 && got.y == 1, "a wheel that goes up scrolls up");
+    scroll(win, 1, 0);
+    expect(got.x == 1 && got.y == 0, "a wheel that goes left scrolls left");
+    cui_set_input_hook(cui_app_ui(app), NULL, NULL);
+}
+#endif
+
 /** Check interception, read-once semantics, disabling interception and explicit quit. */
 static void test_intercepted_close(cui_app *app) {
     cui_app_set_intercept_close(app, true);
@@ -187,6 +212,9 @@ int main(void) {
     expect(app != NULL, "create the loop-form app");
     if (!app) return 1;
     expect(cui_app_frame(app), "draw the first frame");
+#ifdef CUI_EVENTS_GLFW
+    test_scroll(app);
+#endif
     test_intercepted_close(app);
     cui_app_destroy(app);
 #ifdef CUI_EVENTS_WAYLAND

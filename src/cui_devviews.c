@@ -281,7 +281,7 @@ cui_time_histogram_result cui_time_histogram_ex(cui_ctx *ui, const char *id_str,
             cui__set_cursor(ui, CUI_CURSOR_RESIZE_EW);
         }
         if (!ui->mdown[0]) {
-            if (st->mode == 1) *sel_start = *sel_end = 0;
+            if (st->mode == 1 && !ui->release_away) *sel_start = *sel_end = 0;
             st->mode = 0;
         }
     }

@@ -54,6 +54,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
+    cui__menu_reveal(ui, nav, index, id);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -166,7 +167,7 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     cui__focus_ring(ui, field, r.focus_visible ? 1.0f : 0.0f);
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) {
+    if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
         bool filtered = false;
         if (o->searchable) {
             cui_input_opts io;
@@ -213,7 +214,9 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         cui_box sb;
         memset(&sb, 0, sizeof sb);
         sb.max_height = 280;
-        cui__scroll_begin_ex(ui, cui_make_id(ui, "#list"), &sb, false);
+        cui_id scid = cui_make_id(ui, "#list");
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
+        cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;
         int index = 0, visible = 0;
@@ -530,7 +533,9 @@ bool cui_date_range_picker_ex(cui_ctx *ui, const char *id_str, cui_date_range *r
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
     bool changed = false;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 0, 0, false)) {
+    int place = cui__prev_rtl(ui, id) ? CUI_PLACE_BOTTOM_END : CUI_PLACE_BOTTOM_START;   /* at the start of the field */
+    if (cui__popup_begin(ui, pid, id, place, 0, 0, 0, false)) {
+        ui->nodes[cui__current(ui)].min_w = 0;   /* as wide as the calendar, not the field */
         /* The popover adapts to the screen: presets beside two months, beside
          * one month, or above one month on a phone. */
         float avail = ui->vw - 16, month = 7 * 36, cal_w = month + 28, side = 157;
@@ -1114,13 +1119,17 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
             target = *value;
         }
     }
-    float wheel = r.hovered && !st->dragging ? cui__take_vertical_wheel(ui, rid) : 0;
-    if (r.hovered && (ui->scroll_dx != 0 || wheel != 0) && !st->dragging) {
-        float dv = (wheel != 0 ? -wheel : -ui->scroll_dx) * step;
-        *value = cui__clampf(*value + (dv > 0 ? CUI_MAX(dv, step) : CUI_MIN(dv, -step)), min, max);
-        *value = cui__clampf(roundf((*value - min) / step) * step + min, min, max);
-        target = *value;
-        if (wheel == 0) ui->scroll_dx = 0;
+    if (r.hovered && cui__scroll_reaches(ui, rid) && !st->dragging && !ui->trackpad.owner) {   /* a row keeps its swipe, wherever the pointer goes */
+        /* one axis, where the scroll as a whole goes: the drift along the other must not turn the ruler */
+        bool sideways = fabsf(ui->trackpad.way.x) > fabsf(ui->trackpad.way.y);
+        float wheel = cui__take_vertical_wheel(ui, rid);
+        float dv = -(sideways ? ui->scroll_dx : wheel) * step;
+        if (dv != 0) {
+            *value = cui__clampf(*value + (dv > 0 ? CUI_MAX(dv, step) : CUI_MIN(dv, -step)), min, max);
+            *value = cui__clampf(roundf((*value - min) / step) * step + min, min, max);
+            target = *value;
+        }
+        if (sideways) ui->scroll_dx = 0;
     }
     if (ui->focus == rid) {
         float k = (ui->mods & CUI_MOD_SHIFT) ? major : 1;
@@ -1154,6 +1163,7 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
     ui->nodes[tape].self_align = CUI_ALIGN_STRETCH;
     cui__mark_interactive(ui, tape, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
     if (!cui_is_disabled(ui) && !st->dragging) {
+        ui->nodes[tape].flags |= CUI_HIT_WHEEL_X;
         if (*value > min) ui->nodes[tape].flags |= CUI_HIT_WHEEL_UP;
         if (*value < max) ui->nodes[tape].flags |= CUI_HIT_WHEEL_DOWN;
     }

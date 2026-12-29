@@ -154,6 +154,7 @@ static cui_app *cui__app_create(const cui_app_desc *desc, cui_window_backdrop ba
     if (!ui->platform.set_clipboard) { pi.set_clipboard = cui__app_set_clip; pi.get_clipboard = cui__app_get_clip; }
     else { pi.set_clipboard = ui->platform.set_clipboard; pi.get_clipboard = ui->platform.get_clipboard; }
     if (ui->platform.set_cursor) pi.set_cursor = ui->platform.set_cursor;
+    if (ui->platform.set_edit_doc) pi.set_edit_doc = ui->platform.set_edit_doc;
     if (ui->platform.set_text_input_rect) pi.set_text_input_rect = ui->platform.set_text_input_rect;
     if (ui->platform.draw_emoji) pi.draw_emoji = ui->platform.draw_emoji;
     if (ui->platform.window_frame) pi.window_frame = ui->platform.window_frame;
@@ -463,9 +464,11 @@ bool cui_app_frame(cui_app *app) {
         if (cui_frame_count(ui) > 0 && ((!app->gl && !app->gpu) || app->desc.no_vsync || app->vsync_off || app->present_fast)) {
             /* one frame per period, counted from when the last one began; events that come
              * in the meantime are taken in but do not start the frame early. The first frame
-             * has none before it: last_time is then when the window was created. */
+             * has none before it: last_time is then when the window was created. A backend that
+             * hears from the display when it takes the next frame waits for that instead. */
+            bool paced = app->software && !app->desc.no_vsync && app->sw_vsync_wait && app->sw_vsync_wait(app);
             double until = app->last_time + 1.0 / (app->desc.no_vsync && app->hz < 120 ? 120 : app->hz);
-            for (double left = until - now; left > 0.0005 && app->running; left = until - cui__plat_now())
+            for (double left = until - cui__plat_now(); !paced && left > 0.0005 && app->running; left = until - cui__plat_now())
                 cui__plat_wait(app, left);
         }
     } else {

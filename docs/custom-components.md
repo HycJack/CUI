@@ -62,7 +62,7 @@ decide when to draw a focus ring. A painter can also use `cui_set_cursor` for
 a resize grip or other hit area. CUI starts each frame with the arrow cursor,
 so request the cursor each frame it applies.
 
-### Wheel input
+### Wheel and pinch input
 
 A canvas that zooms, pans or scrolls its own drawing takes the wheel in two steps: the paint function marks the part that takes it with `cui_wheel_region`, and the build code takes the wheel aimed there with `cui_wheel_take`. Over the region the wheel stops at the canvas instead of scrolling an enclosing scroll area or the page; everywhere else it scrolls as before.
 
@@ -83,6 +83,17 @@ cui_canvas(ui, "map", CUI_FILL, CUI_PX(240), paint_map, &d, sizeof d);
 ```
 
 The delta is in lines with +y up, as `cui_input_scroll` gives it; a trackpad sends fractions and an x part too. Take the wheel before `cui_canvas`, as above: the canvas copies its user data, so a zoom changed after the call reaches the paint function only on the next frame. Taking it consumes it, so take it once per frame, in the scope the canvas was built in: a canvas built inside a disabled scope marks no region, and `cui_wheel_take` returns false inside a disabled scope, so the wheel scrolls the page and the canvas does not zoom or pan. On the one frame a canvas turns disabled, a wheel already aimed at its region by the previous frame is dropped: neither the canvas nor the page moves. The paint function sees `cui_is_disabled` of the scope the canvas was built in, so it can draw itself dimmed. Like every hit area, the region is the one painted on the previous frame, so a canvas starts taking the wheel one frame after it first appears. Give the region an id of its own, not the canvas's: the region keeps scroll state under that id, the way a scroll area does.
+
+A pinch on a trackpad is separate from the wheel, and works the same way: mark the part of the canvas that zooms with `cui_pinch_region`, under the same id if you like, and take the pinch with `cui_pinch_take`. It gives a factor to multiply the zoom by:
+
+```c
+cui_pinch_region(ui, d->wheel, r);              /* in the paint function */
+
+float scale;
+if (cui_pinch_take(ui, wheel_id, &scale)) zoom *= scale;
+```
+
+A pinch only zooms: it never scrolls, and it goes to the innermost region under the pointer. Over a canvas that marks none it goes on to a component around it that zooms, such as the board the canvas is on.
 
 ## Drawing API
 
@@ -129,4 +140,4 @@ Both request new frames while moving and stop when settled, so idle apps stay id
 ## Interaction model
 
 For fully custom widgets, use the canvas result or `cui_last_hovered`. Hit testing uses the rectangles from the previous frame and honours overlays: a component under an open dialog or menu never sees the mouse. Built-in components manage their keyboard focus and focus ring. Custom canvases
-can opt into [keyboard focus](#keyboard-focus) and [wheel input](#wheel-input).
+can opt into [keyboard focus](#keyboard-focus) and [wheel and pinch input](#wheel-and-pinch-input).

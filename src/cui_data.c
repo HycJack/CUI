@@ -7,7 +7,7 @@ void cui__paint_focus_ring_node(cui_ctx *ui, cui_node *n, void *data);
 /* Accordion                                                                */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float hover; float content_h; bool init; } cui__acc_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__acc_state;
 
 /* mirror_rtl: when set, the chevron mirrors right to left and the resolved direction is
  * written there, for the next frame's keys */
@@ -91,15 +91,13 @@ bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
         cui__close(ui);
         return false;
     }
-    /* clip box whose height animates; content measured from the previous frame */
+    /* clip box whose height animates */
     cui_id cid = id ^ 0xC0u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
@@ -342,8 +340,9 @@ static void cui__table_close_row(cui_ctx *ui, struct cui_table_build *t) {
 }
 
 void cui__sort_header_click(cui_table_sort *sort, int column, bool descending_first) {
-    if (sort->column == column) sort->descending = !sort->descending;
-    else { sort->column = column; sort->descending = descending_first; }
+    if (sort->column != column) { sort->column = column; sort->descending = descending_first; }
+    else if (sort->clearable && sort->descending != descending_first) { sort->column = -1; sort->descending = false; }
+    else sort->descending = !sort->descending;
 }
 
 /** Paint the ring inside the cell so the scrolling table does not clip it. */

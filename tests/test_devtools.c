@@ -183,6 +183,25 @@ static void test_schedule(void) {
     cui_destroy(ui);
 }
 
+/** "Every N minutes" leaves room for the number beside its unit, also on a phone. */
+static void test_schedule_minutes_width(void) {
+    printf("schedule picker: the number of minutes has room\n");
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx(k ? 330 : 700, 500);
+        sc_ctx c;
+        memset(&c, 0, sizeof c);
+        snprintf(c.cron, sizeof c.cron, "*/30 * * * *");
+        run(ui, build_sc, &c, 3);
+        cui_push_id(ui, "sched");
+        cui_id every = cui_make_id(ui, "every");
+        cui_pop_id(ui);
+        cui_rect field = cui_get_rect(ui, every), text = cui_get_rect(ui, every ^ 0xED17u);
+        CHECK(field.w > 0 && field.x + field.w <= (k ? 330 : 700));
+        CHECK(text.w >= cui_measure_text(ui, CUI_FONT_BODY, cui_theme_get(ui)->text_body, "30", -1).width);
+        cui_destroy(ui);
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* query builder                                                            */
 
@@ -296,6 +315,31 @@ static cui_rect kv_field(cui_ctx *ui, int row, const char *which) {
     cui_pop_id(ui); cui_pop_id(ui);
     return cui_get_rect(ui, id);
 }
+/** The checkbox of a pair is level with the middle of its fields. */
+static void test_kv_checkbox_level(void) {
+    printf("key-value editor: checkboxes level with their fields\n");
+    for (int k = 0; k < 3; k++) {
+        cui_ctx *ui = new_ctx(800, 600);
+        static const float field_h[] = { 30, 40, 24 };   /* a theme can change it */
+        cui_theme_get(ui)->control_sm = field_h[k];
+        kv_ctx c;
+        memset(&c, 0, sizeof c);
+        c.n = 2;
+        for (int i = 0; i < 2; i++) { snprintf(c.p[i].key, sizeof c.p[i].key, "key-%d", i); c.p[i].enabled = true; }
+        run(ui, build_kv, &c, 5);
+        for (int i = 0; i < 2; i++) {
+            cui_push_id(ui, "kv");
+            cui_push_id_int(ui, i);
+            cui_rect box = cui_get_rect(ui, cui_make_id(ui, "##on") ^ 0xC0EC0001u), key = cui_get_rect(ui, cui_make_id(ui, "key"));
+            cui_pop_id(ui);
+            cui_pop_id(ui);
+            CHECK(box.h > 0 && fabsf(key.h - field_h[k]) < 0.6f);
+            CHECK(fabsf(box.y + box.h - 9 - (key.y + key.h / 2)) < 0.6f);   /* the 18 px mark is at the bottom of its box */
+        }
+        cui_destroy(ui);
+    }
+}
+
 static void test_kv(void) {
     printf("key-value editor: type to add, edit, toggle, remove, capacity, duplicates, narrow\n");
     kv_ctx c;
@@ -1962,6 +2006,56 @@ static void build_tx(cui_ctx *ui, void *u) {
     if (c->r.activated >= 0) c->activated = c->r.activated;
     if (c->r.run_all) c->run_all = true;
 }
+/** The rectangle of a field named `name` inside the component `id`. */
+static cui_rect inner_rect(cui_ctx *ui, const char *id, const char *name) {
+    cui_push_id(ui, id);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, name));
+    cui_pop_id(ui);
+    return r;
+}
+
+static char slash_pattern[64] = "a+", slash_text[64] = "banana";
+static void build_slashes(cui_ctx *ui, void *u) { (void)u; cui_regex_tester(ui, "rx", slash_pattern, sizeof slash_pattern, slash_text, sizeof slash_text); }
+
+/** What a component sets on its field must reach the field, not the last thing inside it. */
+static void test_field_trailing_parts(void) {
+    printf("fields in components: the suffix and the clear button stay at the end, at their own size\n");
+    cui_ctx *ui = new_ctx(800, 600);
+    run(ui, build_slashes, NULL, 3);
+    cui_rect r = inner_rect(ui, "rx", "pattern");
+    CHECK(r.w > 400);
+    /* the outermost ink on the middle line of the field, but for its border: the two slashes */
+    const cui_draw_data *d = cui_get_draw_data(ui);
+    float first = r.x + r.w, last = r.x, mid = r.y + r.h / 2;
+    for (int i = 0; i < d->vertex_count; i++) {
+        float x = d->vertices[i].x, y = d->vertices[i].y;
+        if (y < mid - 9 || y > mid + 9 || x < r.x + 4 || x > r.x + r.w - 4) continue;
+        first = x < first ? x : first;
+        last = x > last ? x : last;
+    }
+    CHECK(first - r.x < 20);
+    CHECK(r.x + r.w - last < 20);
+    cui_destroy(ui);
+
+    /* the clear button of a filter with text is a small one: the rest is the field's */
+    tx_ctx c;
+    memset(&c, 0, sizeof c);
+    ui = new_ctx(800, 600);
+    run(ui, build_tx, &c, 3);
+    r = inner_rect(ui, "tests", "filter");
+    CHECK(r.w > 150);
+    click(ui, build_tx, &c, r.x + 40, r.y + r.h / 2);
+    type(ui, build_tx, &c, "a");
+    run(ui, build_tx, &c, 2);
+    move(ui, build_tx, &c, r.x + r.w - 19, r.y + r.h / 2);
+    run(ui, build_tx, &c, 2);
+    CHECK(cui_get_cursor(ui) != CUI_CURSOR_TEXT);
+    move(ui, build_tx, &c, r.x + r.w - 60, r.y + r.h / 2);
+    run(ui, build_tx, &c, 2);
+    CHECK(cui_get_cursor(ui) == CUI_CURSOR_TEXT);
+    cui_destroy(ui);
+}
+
 static void test_test_explorer(void) {
     printf("test explorer: counts, select, keys, fold, run one, run all, activate\n");
     tx_ctx c;
@@ -1989,6 +2083,35 @@ static void test_test_explorer(void) {
     cui_rect r2 = cui_get_rect(ui, cui_make_id(ui, "tests"));
     for (float y = r2.y + 50; y < r2.y + r2.h && c.run < 0; y += 7) click(ui, build_tx, &c, r2.x + r2.w - 20, y);
     CHECK(c.run >= 0);
+    cui_destroy(ui);
+}
+
+static uint64_t devtools_draw_hash(cui_ctx *ui);
+/** The run button and the fold arrow are part of their row: over them the row stays highlighted and still, and the button works. */
+static void test_test_explorer_hover(void) {
+    printf("test explorer: the row keeps its hover over the run button and the fold arrow\n");
+    tx_ctx c;
+    memset(&c, 0, sizeof c);
+    c.run = c.activated = -1;
+    cui_ctx *ui = new_ctx(800, 600);
+    cui_set_reduced_motion(ui, true);
+    run(ui, build_tx, &c, 3);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "tests"));
+    float y = r.y + 52, button = r.x + r.w - 20, arrow = r.x + 16;   /* the first row, a suite */
+    const float at[] = { r.x + r.w * 0.4f, button, arrow };
+    for (int k = 0; k < 3; k++) {
+        cui_input_mouse_move(ui, at[k], y);
+        run(ui, build_tx, &c, 60);   /* the tooltip is in, too */
+        uint64_t still = devtools_draw_hash(ui);
+        for (int i = 0; i < 4; i++) {
+            run(ui, build_tx, &c, 1);
+            CHECK(devtools_draw_hash(ui) == still);
+        }
+    }
+    /* the button of a row that is not selected runs it, on the first click */
+    click(ui, build_tx, &c, button, y + 28);
+    CHECK(c.run == 1);
+    CHECK(c.r.selected == -1);
     cui_destroy(ui);
 }
 
@@ -2028,6 +2151,81 @@ static void test_stack(void) {
     }
     CHECK(cui_get_rect(ui, cui_make_id(ui, "trace")).h > h_closed + 30);
     cui_destroy(ui);
+}
+
+/** Middle of what is drawn between two x, in rows y0 to y1, over the color at (x0, y0). -1: nothing. */
+static float ink_middle(const unsigned char *px, int w, int x0, int x1, int y0, int y1) {
+    const unsigned char *bg = px + (y0 * w + x0) * 4;
+    int top = -1, bottom = -1;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        if (abs(px[(y * w + x) * 4 + 1] - bg[1]) < 60) continue;
+        if (top < 0) top = y;
+        bottom = y + 1;
+    }
+    return top < 0 ? -1.0f : (float)(top + bottom) * 0.5f;
+}
+
+static void build_st_head(cui_ctx *ui, void *u) {
+    int k = *(int *)u;
+    cui_stack_trace(ui, "trace", NULL, 0, .title = k == 1 ? NULL : "HHHH", .message = k == 1 ? "HHHH" : k == 2 ? "HHHH\nHHHH\nHHHH" : NULL);
+}
+/** The icon and the copy button are level with the first line, and as far from the edges as each other. */
+static void test_stack_header(void) {
+    printf("stack trace: the icon, first line and copy button are level\n");
+    enum { W = 600, H = 300 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int k = 0; k < 3; k++) {   /* a title alone, a message alone, a title and three lines */
+        cui_ctx *ui = new_ctx(W, H);
+        run(ui, build_st_head, &k, 3);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "trace"));
+        int x0 = (int)r.x, x1 = (int)(r.x + r.w), y0 = (int)r.y + 12, y1 = (int)r.y + 32;
+        float icon = ink_middle(px, W, x0 + 8, x0 + 36, y0, y1), text = ink_middle(px, W, x0 + 38, x0 + 100, y0, y1);
+        float copy = ink_middle(px, W, x1 - 60, x1 - 8, y0, y1);
+        CHECK(icon > 0 && text > 0 && copy > 0);
+        CHECK(fabsf(icon - text) <= 1.0f);
+        CHECK(fabsf(copy - text) <= 1.0f);
+        int left = 8, right = 8;
+        while (left < 60 && ink_middle(px, W, x0 + left, x0 + left + 1, y0, y1) < 0) left++;
+        while (right < 60 && ink_middle(px, W, x1 - right - 1, x1 - right, y0, y1) < 0) right++;
+        CHECK(abs(left - right) <= 1);
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
+static void build_st_corners(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_stack_trace(ui, "trace", st2_frames, 3, .title = "TypeError");
+}
+/** Neither the header nor a highlighted last row shows outside the rounded frame. */
+static void test_stack_corners(void) {
+    printf("stack trace: nothing is drawn outside the rounded corners\n");
+    enum { W = 600, H = 300 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    cui_ctx *ui = new_ctx(W, H);
+    run(ui, build_st_corners, NULL, 3);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "trace"));
+    cui_input_mouse_move(ui, r.x + r.w / 2, r.y + r.h - 14);   /* the folded library frames, the last row */
+    run(ui, build_st_corners, NULL, 3);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+    float rad = cui_theme_get(ui)->radius_panel;
+    for (int k = 0; k < 4; k++) {
+        int outside = 0;
+        for (int y = 0; y < (int)rad; y++) for (int x = 0; x < (int)rad; x++) {
+            float dx = rad - (float)x - 0.5f, dy = rad - (float)y - 0.5f;
+            if (dx * dx + dy * dy < (rad + 1.5f) * (rad + 1.5f)) continue;   /* the frame and its soft edge */
+            int xx = k & 1 ? (int)(r.x + r.w) - 1 - x : (int)r.x + x, yy = k & 2 ? (int)(r.y + r.h) - 1 - y : (int)r.y + y;
+            if (memcmp(px + (yy * W + xx) * 4, px, 4) != 0) outside++;
+        }
+        CHECK(outside == 0);
+    }
+    cui_destroy(ui);
+    free(px);
 }
 
 typedef struct { int method; char url[128]; bool loading; int sends, cancels; } rq_ctx;
@@ -2318,6 +2516,48 @@ static void test_flags(void) {
     run(ui, build_ff, &c, 3);
     CHECK(c.changes == 1);
     cui_destroy(ui);
+}
+
+/* Lists with nothing to show: the message keeps its distance from the frame, in both directions. */
+typedef struct { int kind, count; } em_ctx;
+static void build_empty(cui_ctx *ui, void *u) {
+    em_ctx *c = u;
+    static cui_feature_flag flag = { "new-checkout", "The short checkout", { true }, { 0 } };
+    static const char *const envs[] = { "Dev" };
+    static const cui_api_endpoint ep = { "GET", "/users", "List users", "Users", false, NULL, 0 };
+    if (c->kind == 0) cui_feature_flags(ui, "list", &flag, c->count, envs, 1);
+    else if (c->kind == 1) cui_api_explorer(ui, "list", &ep, c->count);
+    else cui_stack_trace(ui, "list", NULL, 0, .title = "Error");
+}
+static void test_empty_lists(void) {
+    printf("flags, API explorer, stack trace: the message of an empty list has its padding\n");
+    enum { W = 700, H = 200, BOX = 40 };   /* BOX: the bottom of the frame, less than the message's box */
+    unsigned char *px = malloc(W * H * 4);
+    for (int k = 0; k < 10; k++) {
+        em_ctx c = { k / 2 % 3, k / 2 < 3 ? 0 : 1 };   /* the last two have an item that the filter hides */
+        cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw), .direction = k % 2 ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR });
+        cui_set_viewport(ui, W, H, 1);
+        cui_set_reduced_motion(ui, true);
+        run(ui, build_empty, &c, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "list"));
+        if (c.count) { click(ui, build_empty, &c, r.x + r.w / 2, r.y + 15); type(ui, build_empty, &c, "zzz"); }
+        cui_input_mouse_leave(ui);
+        run(ui, build_empty, &c, 3);
+        r = cui_get_rect(ui, cui_make_id(ui, "list"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        int x0 = (int)r.x + 2, x1 = (int)(r.x + r.w) - 2, y1 = (int)(r.y + r.h) - 2, y0 = y1 - BOX;
+        const unsigned char *bg = px + ((y1 - 6) * W + (x0 + x1) / 2) * 4;
+        int left = W, right = W, top = H, bottom = H;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            if (abs(px[(y * W + x) * 4] - bg[0]) < 40) continue;
+            left = x - x0 < left ? x - x0 : left; right = x1 - x < right ? x1 - x : right;
+            top = y - y0 < top ? y - y0 : top; bottom = y1 - y < bottom ? y1 - y : bottom;
+        }
+        CHECK((k % 2 ? right : left) >= 9 && (k % 2 ? right : left) < 16);
+        CHECK(top >= 8 && top < 20 && bottom >= 12 && bottom < 20);
+        cui_destroy(ui);
+    }
+    free(px);
 }
 
 static const cui_api_param ax2_par[] = { { "id", "path", "string", true, "The id" } };
@@ -2734,9 +2974,11 @@ int main(void) {
     g_sw = cui_sw_create();
     test_cron();
     test_schedule();
+    test_schedule_minutes_width();
     test_query();
     test_query_read_only();
     test_kv();
+    test_kv_checkbox_level();
     test_problems();
     test_pipeline();
     test_keymap();
@@ -2759,10 +3001,14 @@ int main(void) {
     test_regex();
     test_regex_noncapture();
     test_regex_regressions();
+    test_field_trailing_parts();
     test_regex_tester();
     test_url();
     test_test_explorer();
+    test_test_explorer_hover();
     test_stack();
+    test_stack_header();
+    test_stack_corners();
     test_request();
     test_uptime();
     test_histogram();
@@ -2774,6 +3020,7 @@ int main(void) {
     test_blame_no_commits();
     test_flags();
     test_api();
+    test_empty_lists();
     test_api_reveal();
     test_random2();
     cui_sw_destroy(g_sw);

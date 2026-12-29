@@ -47,15 +47,15 @@ cui_window_backdrop active = cui_app_backdrop(app); /* may be CUI_BACKDROP_NONE 
 
 The role is independent of the backend; it maps to a native material where supported:
 
-| Value | Meaning | Windows |
-|---|---|---|
-| `CUI_BACKDROP_NONE` | An ordinary opaque window. The default. | ordinary window |
-| `CUI_BACKDROP_TRANSLUCENT` | The desktop shows through the background; `opacity` controls how much. | DirectComposition, or a layered window |
-| `CUI_BACKDROP_BLUR` | A blur behind the window, following window focus. | desktop Acrylic (Windows 11 22H2+) |
-| `CUI_BACKDROP_BLUR_ALWAYS` | A blur that stays when the window is not focused. | host backdrop brush, or legacy Acrylic accent on the layered path |
-| `CUI_BACKDROP_WINDOW` | The platform's window material. | Mica (Windows 11 21H2+; 22H2+ for the system backdrop type) |
-| `CUI_BACKDROP_SIDEBAR` | The sidebar or tabbed variant. | Mica Alt (Windows 11 22H2+) |
-| `CUI_BACKDROP_POPOVER` | The transient variant. | desktop Acrylic (Windows 11 22H2+) |
+| Value | Meaning | Windows | macOS |
+|---|---|---|---|
+| `CUI_BACKDROP_NONE` | An ordinary opaque window. The default. | ordinary window | ordinary window |
+| `CUI_BACKDROP_TRANSLUCENT` | The desktop shows through the background; `opacity` controls how much. | DirectComposition, or a layered window | clear window background, without a shadow |
+| `CUI_BACKDROP_BLUR` | A blur behind the window, following window focus. | desktop Acrylic (Windows 11 22H2+) | HUD window material |
+| `CUI_BACKDROP_BLUR_ALWAYS` | A blur that stays when the window is not focused. | host backdrop brush, or legacy Acrylic accent on the layered path | the same material, always active |
+| `CUI_BACKDROP_WINDOW` | The platform's window material. | Mica (Windows 11 21H2+; 22H2+ for the system backdrop type) | under-window background material |
+| `CUI_BACKDROP_SIDEBAR` | The sidebar or tabbed variant. | Mica Alt (Windows 11 22H2+) | sidebar material |
+| `CUI_BACKDROP_POPOVER` | The transient variant. | desktop Acrylic (Windows 11 22H2+) | popover material |
 
 The background is transparent where the material shows, while components draw as usual. Opacity applies only to `CUI_BACKDROP_TRANSLUCENT`: 0 is transparent, 255 is opaque. Call `cui_app_set_backdrop_opacity` on the window thread to change the current translucent background or set the opacity before switching to it. `cui_app_set_backdrop` returns `true` if the requested role is in use immediately. Check `cui_app_backdrop` for the role actually applied. An unknown role returns `false` without changing the backdrop. An unsupported or unknown startup role does not prevent window creation.
 
@@ -69,6 +69,8 @@ Every Windows function a backdrop needs beyond what CUI already links is looked 
 
 Windows can replace its system materials with a neutral color on focus loss or when transparency effects are disabled. Mica and Mica Alt use the wallpaper, not the other windows behind the app. Set `.follow_system_theme = true` to follow the OS light/dark setting.
 
-The roles are meant to map naturally to other platforms. A macOS backend would map `CUI_BACKDROP_WINDOW` to the under-window or window vibrancy, `CUI_BACKDROP_SIDEBAR` to the sidebar vibrancy, `CUI_BACKDROP_POPOVER` to the popover or HUD vibrancy, `CUI_BACKDROP_BLUR` and `CUI_BACKDROP_BLUR_ALWAYS` to the active or follows-window-state vibrancy, and `CUI_BACKDROP_TRANSLUCENT` to a cleared `NSWindow` background. A Linux backend would use the compositor's blur protocol or atom where it has one (for example `org_kde_kwin_blur` on Wayland, or the KWin and picom X11 atoms), and fall back to `CUI_BACKDROP_TRANSLUCENT` or an opaque window where there is none. Only the Win32 backend implements these roles today. Other backends leave the window opaque, reject every role except `CUI_BACKDROP_NONE`, and report `CUI_BACKDROP_NONE`.
+On macOS the materials are vibrancy: an `NSVisualEffectView` under the view CUI draws in, with the OpenGL and the software renderer. All of them, except the one of `CUI_BACKDROP_BLUR_ALWAYS`, turn into a plain color while the window is not active. The system has no blur without a tint, so both blurs have one. Before macOS 10.14 the window material and the blurs use the sidebar material. A translucent window has no shadow, as AppKit would keep showing it where the content used to be. While a backdrop is in use, the material and the system's title bar follow CUI's light or dark theme. The Metal renderer is opaque and does not support backdrops.
 
-The `backdrop` example switches between all the modes with keys 1-7 or by clicking; `CUI_BACKDROP=window|sidebar|popover|blur|blur-always|translucent|none` picks one at startup. The Windows names `mica`, `mica-alt`, `acrylic`, `acrylic-legacy` and `transparent` are accepted as aliases. Use the **Dark theme** toggle (or `D`) to compare materials in both themes. On Win32, the **Custom title bar** toggle (or `T`) switches captions on the same window. Set `CUI_CUSTOM_TITLE_BAR=1` to start with the app-drawn caption. Alt+F4 closes the window even on a layered fallback without a native caption.
+A Linux backend would use the compositor's blur protocol or atom where it has one (for example `org_kde_kwin_blur` on Wayland, or the KWin and picom X11 atoms), and fall back to `CUI_BACKDROP_TRANSLUCENT` or an opaque window where there is none. Only the Win32 and Cocoa backends implement these roles today. Other backends leave the window opaque, reject every role except `CUI_BACKDROP_NONE`, and report `CUI_BACKDROP_NONE`.
+
+The `backdrop` example switches between all the modes with keys 1-7 or by clicking; `CUI_BACKDROP=window|sidebar|popover|blur|blur-always|translucent|none` picks one at startup. The Windows names `mica`, `mica-alt`, `acrylic`, `acrylic-legacy` and `transparent` are accepted as aliases. Use the **Dark theme** toggle (or `D`) to compare materials in both themes. On Win32 and macOS, the **Custom title bar** toggle (or `T`) switches captions on the same window. Set `CUI_CUSTOM_TITLE_BAR=1` to start with the app-drawn caption. Alt+F4 closes the window even on a layered fallback without a native caption.

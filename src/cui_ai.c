@@ -10,19 +10,17 @@ static cui_color cui__ai_accent(cui_ctx *ui) {
 
 /* A row that opens a body below it with a height spring (shared by the
  * reasoning block and tool calls). */
-typedef struct { cui_spring t; float hover, content_h; bool init; } cui__fold_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__fold_state;
 
 static bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent) {
     float t = cui__clampf(st->t.x, 0, 1);
     if (t <= 0.001f && !open) return false;
     cui_id cid = id ^ 0xF01Du;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cn->opacity = CUI_MAX(0.001f, t);
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
@@ -758,6 +756,7 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
+    cui__menu_reveal(ui, nav, index, id);
     float hv_v = cui__hover_fade(ui, id, hl, CUI__T_HIGHLIGHT), *hv = &hv_v;
     int n = cui__node_new(ui, id);
     cui_node *nd = &ui->nodes[n];

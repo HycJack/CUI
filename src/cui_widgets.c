@@ -379,11 +379,11 @@ static bool cui__button_impl(cui_ctx *ui, cui_id id, const char *label, const ch
     n->dir = CUI_ROW;
     n->align = CUI_ALIGN_CENTER;
     n->justify = CUI_JUSTIFY_CENTER;
-    n->gap = 6;
+    n->gap = cui__space(ui, 6);
     n->h = CUI_PX(h);
     if (icon_only) n->w = CUI_PX(h);
     else {
-        n->pad[1] = n->pad[3] = pad;
+        n->pad[1] = n->pad[3] = cui__space(ui, pad);
     }
     if (o->full_width) { n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH; }
     else if (o->width.kind != CUI_SIZE_FIT) n->w = o->width;
@@ -1387,10 +1387,13 @@ void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
     if (!cui__has_prev_rect(ui, row_id) || !cui__has_prev_rect(ui, scroll_id)) return;
     cui_rect r = cui__prev_rect(ui, row_id), c = cui__prev_rect(ui, scroll_id);
     cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    float target = ss->ty;
     float top = r.y - c.y + ss->laid_y - ss->ty;   /* below the top of the view, at the target */
     if (top < 0 || r.h > c.h) ss->ty += top;
     else if (top + r.h > c.h) ss->ty += top + r.h - c.h;
     if (ss->ty < 0) ss->ty = 0;
+    float s = ui->scale;
+    if (roundf(ss->ty * s) != roundf(target * s)) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
 }
 
 void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row) {

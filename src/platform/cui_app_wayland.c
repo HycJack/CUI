@@ -566,11 +566,12 @@ static void cui__wl_pointer_leave(void *data, struct wl_pointer *p, uint32_t ser
     (void)p; (void)serial; (void)surface;
     if (w->over == CUI__WL_OVER_CONTENT) {
         /* a pointer that leaves during a press was taken by the compositor (a window move, its
-         * menu): the release goes to it, so the buttons are let go here */
+         * menu): the release goes to it, so the buttons are let go here, after the leave, as
+         * nobody chose this place to drop or click anything */
+        cui_input_mouse_leave(w->app->ui);
         static const cui_mouse_button buttons[] = { CUI_MOUSE_LEFT, CUI_MOUSE_RIGHT, CUI_MOUSE_MIDDLE };
         for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; i++)
             if (cui_mouse_down(w->app->ui, buttons[i])) cui_input_mouse_button(w->app->ui, buttons[i], false);
-        cui_input_mouse_leave(w->app->ui);
     }
     w->over = CUI__WL_OVER_NOTHING;
     w->bar_pressed = 0;
@@ -1299,6 +1300,8 @@ static void cui__wl_destroy(cui__wl *w) {
     free(w);
 }
 
+static bool cui__wl_sw_vsync_wait(cui_app *app);
+
 bool cui__plat_init(cui_app *app) {
     cui__wl *w = calloc(1, sizeof *w);
     if (!w) return false;
@@ -1319,6 +1322,7 @@ bool cui__plat_init(cui_app *app) {
         return false;
     }
     app->plat = w;
+    app->sw_vsync_wait = cui__wl_sw_vsync_wait;
     w->width = w->normal_w = app->desc.width;
     w->height = w->normal_h = app->desc.height;
     w->scale = 1;
@@ -1574,9 +1578,29 @@ static void cui__wl_present_rect(cui_app *app, const void *bgra, int width, int 
     wl_surface_attach(w->surface, b->buffer, 0, 0);
     if (w->compositor_version >= 4) wl_surface_damage_buffer(w->surface, x, y, pw, ph);
     else wl_surface_damage(w->surface, 0, 0, INT32_MAX, INT32_MAX);
+    if (app->software && !app->desc.no_vsync && !w->frame) {
+        w->frame = wl_surface_frame(w->surface);
+        wl_callback_add_listener(w->frame, &cui__wl_frame_listener, w);
+    }
     wl_surface_commit(w->surface);
     b->busy = true;
     wl_display_flush(w->dpy);
+}
+
+static bool cui__wl_sw_vsync_wait(cui_app *app) {
+    cui__wl *w = cui__wl_of(app);
+    if (!w || !w->shown || !w->surface || !w->frame) return false;
+    double start = cui__plat_now();
+    while (w->frame && app->running) {
+        double left = 0.05 - (cui__plat_now() - start);
+        if (left <= 0) {
+            wl_callback_destroy(w->frame);
+            w->frame = NULL;
+            return false;
+        }
+        if (!cui__wl_pump(w, left, true)) { app->running = false; return true; }
+    }
+    return app->running;
 }
 
 void cui__plat_present(cui_app *app, const void *bgra, int width, int height, int stride) {

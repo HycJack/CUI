@@ -47,9 +47,11 @@ An idle CUI app costs nothing: with no input and nothing animating, `cui_needs_r
 | Function | Notes |
 |---|---|
 | `cui_input_mouse_move(ui, x, y)` | Points, relative to the viewport |
-| `cui_input_mouse_button(ui, button, down)` | `CUI_MOUSE_LEFT`, `RIGHT`, `MIDDLE` |
-| `cui_input_mouse_leave(ui)` | The pointer left the window |
-| `cui_input_scroll(ui, dx, dy)` | In lines. Positive `dy` is the wheel moving up, toward the top of the content. Trackpads: pixels / 44 |
+| `cui_input_mouse_button(ui, button, down)` | `CUI_MOUSE_LEFT`, `RIGHT`, `MIDDLE`. A press and a release before the same frame, as a tap on a trackpad does, click in that frame: the button counts as held in it and as released in the next one, and a press after that waits for the frame that sees this release. The pointer waits there as well, so a click counts where the button went up, wherever the pointer goes before the frame |
+| `cui_input_mouse_leave(ui)` | The pointer left the window. While a mouse button is held it stays where it was, so what it drags does not jump; the release then ends the drag, and clicks and drops nothing |
+| `cui_input_scroll(ui, dx, dy)` | In lines. Positive `dy` is the wheel moving up, toward the top of the content. Trackpads: pixels / 44. A scroll stays with what was under the pointer when it began. A wheel starts another one after half a second of rest, a move of the pointer or a click, a trackpad when fingers come down again, and both when a modifier key changes |
+| `cui_input_scroll_phase(ui, phase)` | Optional, before `cui_input_scroll`: `CUI_SCROLL_FINGERS` while fingers are on a trackpad, `CUI_SCROLL_MOMENTUM` once they lift, `CUI_SCROLL_CANCELLED` when the system took the gesture away, `CUI_SCROLL_WHEEL` (the default) for a wheel. Swipe rows then settle when the fingers lift, not when they pause |
+| `cui_input_pinch(ui, scale)` | A pinch on a trackpad: how much the fingers spread since the last call, as a factor (1.1 zooms in by a tenth). Leave it out where the system turns a pinch into Ctrl+wheel |
 | `cui_input_key(ui, key, down, mods)` | `CUI_KEY_*` and `CUI_MOD_SHIFT`, `CTRL`, `ALT`, `SUPER`. Send key repeats as additional presses |
 | `cui_input_text(ui, utf8)` | Typed characters after keyboard layout and IME processing. ASCII control characters (below 32, and 127) are left out: send Enter, Tab and the like with `cui_input_key` |
 | `cui_input_focus(ui, focused)` | Window focus changes |
@@ -57,14 +59,16 @@ An idle CUI app costs nothing: with no input and nothing animating, `cui_needs_r
 ### Component input
 
 `cui_set_input_hook` delivers events synchronously before CUI batches them.
-An observer can handle pointer motion, buttons, scrolling and focus changes
+An observer can handle pointer motion, buttons, scrolling with its phases
+(`CUI_INPUT_SCROLL_PHASE`), pinches (`CUI_INPUT_PINCH`) and focus changes
 while returning false so CUI controls still receive the same input. A hook
 that returns true owns delivery. Copy any text kept beyond the callback.
 Text events hold no ASCII control characters, so read Enter, Tab, Backspace,
 Escape and Delete from their key events.
 
 A host that queues input can replay its pointer events through the normal
-entry points. For key, text and focus events, call `cui_dispatch_input` after
+entry points, scroll phases in their order between the scroll events. For key,
+text and focus events, call `cui_dispatch_input` after
 `cui_begin_frame` and before submitting components. A route can handle an
 event or let CUI apply its default action. Unregister capture during replay.
 Submit a [focusable canvas](custom-components.md#keyboard-focus) with
@@ -95,7 +99,9 @@ cui_set_platform(ui, &(cui_platform_iface){
 
 CUI calls `set_text_input_rect` every frame a text field has focus, with the caret in window points (top-left origin, one line tall). Place the input method's composition and candidate windows there; the built-in Win32, Cocoa, X11 and SDL2 backends and the docs site do.
 
-A window without the system's title bar, whose content draws one with `cui_title_bar`, needs two more hooks. `window_frame` writes whether the window is maximized (true for a fullscreen one too, so the bar shows Restore) and whether it can be resized, and returns true while the system's title bar is gone; without the hook, or when it returns false, `cui_title_bar` is a bar without window buttons. `window_button` carries out a click on minimize, maximize, restore or close. To move the window, the platform asks `cui_title_bar_hit_test(ui, x, y)` with a point in window points, for example in `WM_NCHITTEST` on Windows: `CUI_TITLE_BAR_CAPTION` is the bar's empty space and its title, which move the window and maximize it on a double click, `CUI_TITLE_BAR_MAXIMIZE` is the maximize button, where Windows 11 opens its snap layouts, and `CUI_TITLE_BAR_NONE` is everything else, the controls in the bar, a popup over it, and any point while a control is being dragged. The built-in Win32 backend sets both hooks when the app asks for `cui_app_desc.custom_title_bar`.
+A platform that drives a soft keyboard with a live connection to the editor (Android's InputConnection, iOS's text input) can mirror the focused field's document instead of forwarding single key presses. Install `set_edit_doc` and CUI calls it once per frame with the focused field's document as a NUL-terminated UTF-8 copy, its selection in code points, whether the field is a password (the document is then a same-length placeholder, one bullet per code point, and the real characters never reach the IME) and which edit published it (NULL when none). Edits made on the IME side go back through `cui_input_replace(ui, start_cp, del_cp, utf8)`, which replaces `del_cp` code points at `start_cp` and inserts; `cui_input_replace_sel` also places the resulting caret in the same atomic edit. A negative `start_cp` or `del_cp` is rejected. `cui_input_selection` reports a caret move the IME made on its own (arrow keys on the keyboard). All offsets are code points over the WHOLE document, so they match the mirror exactly.
+
+A window without the system's title bar, whose content draws one with `cui_title_bar`, needs two more hooks. `window_frame` writes whether the window is maximized (true for a fullscreen one too, so the bar shows Restore) and whether it can be resized, and returns true while the system's title bar is gone; without the hook, or when it returns false, `cui_title_bar` is a bar without window buttons. `window_button` carries out a click on minimize, maximize, restore or close. To move the window, the platform asks `cui_title_bar_hit_test(ui, x, y)` with a point in window points, for example in `WM_NCHITTEST` on Windows: `CUI_TITLE_BAR_CAPTION` is the bar's empty space and its title, which move the window and maximize it on a double click, `CUI_TITLE_BAR_MAXIMIZE` is the maximize button, where Windows 11 opens its snap layouts, and `CUI_TITLE_BAR_NONE` is everything else, the controls in the bar, a popup over it, and any point while a control is being dragged. If the system still draws its window buttons over the content, as macOS does, set `system_buttons` and their place in `system_buttons_rect`: `cui_title_bar` then draws none and leaves that place free. The built-in Win32 backend sets both hooks, and the macOS one `window_frame`, when the app asks for `cui_app_desc.custom_title_bar`.
 
 Useful queries for your app: `cui_wants_keyboard` (a text field has focus), `cui_wants_mouse` (the pointer is over the UI), `cui_get_cursor`.
 
