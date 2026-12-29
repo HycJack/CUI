@@ -120,6 +120,13 @@ int cui__text_node(cui_ctx *ui, const char *text, int len, cui_font font, float 
     return i;
 }
 
+void cui__text_selectable(cui_ctx *ui, int node) {
+    cui_node *n = &ui->nodes[node];
+    if (!n->id) n->id = cui__position_id(ui, 0x7E47u);
+    n->selectable = true;
+    n->flags |= CUI_NF_INTERACTIVE;
+}
+
 int cui__float_begin(cui_ctx *ui, cui_id id, int z, cui_id anchor, int placement, float offset) {
     /* Keep the opening parent for direction inheritance, without linking its layout. */
     int saved_depth = ui->parent_depth;
@@ -1125,6 +1132,117 @@ static void cui__paint_text(cui_ctx *ui, cui_node *n) {
     ui->text_fx_base = 0;
 }
 
+/* Mouse selection for plain text nodes; the state lives under the node's id. */
+typedef struct cui__text_sel {
+    int anchor, cursor;
+    int len;
+    uint64_t hash;
+    bool dragging;
+} cui__text_sel;
+
+typedef struct cui__text_linebox {
+    int start, end;
+    float x, y, w;
+} cui__text_linebox;
+
+static uint64_t cui__text_hash(const char *p, int len) {
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < len; i++) { h ^= (uint64_t)(unsigned char)p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+static bool cui__text_word_char(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c >= 0x80;
+}
+
+static void cui__text_word_bounds(const char *text, int len, int off, int *a, int *b) {
+    if (off < 0) off = 0;
+    if (off > len) off = len;
+    if (off == len && off > 0) off--;
+    if (!cui__text_word_char((unsigned char)text[off])) {
+        if (off > 0 && cui__text_word_char((unsigned char)text[off - 1])) off--;
+        else { *a = *b = off; return; }
+    }
+    int i = off, j = off;
+    while (i > 0 && cui__text_word_char((unsigned char)text[i - 1])) i--;
+    while (j < len && cui__text_word_char((unsigned char)text[j])) j++;
+    *a = i; *b = j;
+}
+
+static void cui__text_copy(cui_ctx *ui, const char *text, int lo, int hi) {
+    if (hi <= lo) return;
+    char *buf = cui__frame_alloc(ui, (size_t)(hi - lo) + 1);
+    memcpy(buf, text + lo, (size_t)(hi - lo));
+    buf[hi - lo] = 0;
+    cui_set_clipboard_text(ui, buf);
+}
+
+static int cui__text_line_boxes(cui_ctx *ui, cui_node *n, float lh, cui_rect r, int align, bool tab, cui__text_linebox **out) {
+    if ((n->flags & CUI_NF_WRAP) && n->lines) {
+        int cnt = n->text_lines;
+        if (cnt <= 0) { *out = NULL; return 0; }
+        cui__text_linebox *b = cui__frame_alloc(ui, sizeof *b * (size_t)cnt);
+        for (int k = 0; k < cnt; k++) {
+            cui_text_layout_line *L = &n->lines[k];
+            float lw = n->rtl || (tab && align != CUI_TEXT_LEFT) ? cui__text_width(ui, n->font, n->font_size, n->text + L->start, L->end - L->start, tab) : L->width;
+            float x = r.x;
+            if (align == CUI_TEXT_CENTER) x += (r.w - lw) * 0.5f;
+            else if (align == CUI_TEXT_RIGHT) x += r.w - lw;
+            b[k] = (cui__text_linebox){ L->start, L->end, x, r.y + lh * (float)k, lw };
+        }
+        *out = b;
+        return cnt;
+    }
+    int cnt = 1;
+    for (int p = 0; p < n->text_len; p++) if (n->text[p] == '\n') cnt++;
+    cui__text_linebox *b = cui__frame_alloc(ui, sizeof *b * (size_t)cnt);
+    int start = 0, k = 0;
+    for (int p = 0; p <= n->text_len; p++) {
+        if (p != n->text_len && n->text[p] != '\n') continue;
+        int len = p - start;
+        float w = cui__text_width(ui, n->font, n->font_size, n->text + start, len, tab);
+        float x = r.x;
+        if (w < r.w) {
+            if (align == CUI_TEXT_CENTER) x += (r.w - w) * 0.5f;
+            else if (align == CUI_TEXT_RIGHT) x += r.w - w;
+        }
+        b[k] = (cui__text_linebox){ start, p, x, r.y + lh * (float)k, w };
+        k++;
+        start = p + 1;
+    }
+    *out = b;
+    return k;
+}
+
+static int cui__text_offset_at(cui_ctx *ui, cui_node *n, const cui__text_linebox *b, int nboxes, float lh, float mx, float my) {
+    if (!nboxes) return 0;
+    if (my < b[0].y) return 0;
+    if (my >= b[nboxes - 1].y + lh) return n->text_len;
+    int k = (int)floorf((my - b[0].y) / lh);
+    if (k < 0) k = 0;
+    if (k >= nboxes) k = nboxes - 1;
+    const cui__text_linebox *L = &b[k];
+    int len = L->end - L->start;
+    int at = cui__text_hit(ui, n->font, n->font_size, n->text + L->start, len, mx - L->x);
+    if (at < 0) at = 0;
+    if (at > len) at = len;
+    return L->start + at;
+}
+
+static void cui__text_select_paint(cui_ctx *ui, cui_node *n, const cui__text_linebox *b, int lo, int hi,
+                                   float lh, bool tab, cui_color c) {
+    int a = b->start > lo ? b->start : lo;
+    int e = b->end < hi ? b->end : hi;
+    if (e <= a) return;
+    float x0 = b->x + cui__text_width(ui, n->font, n->font_size, n->text + b->start, a - b->start, tab);
+    float x1 = b->x + cui__text_width(ui, n->font, n->font_size, n->text + b->start, e - b->start, tab);
+    float left = n->rect.x + n->pad[n->rtl ? 1 : 3], right = n->rect.x + n->rect.w - n->pad[n->rtl ? 3 : 1];
+    if (x0 < left) x0 = left;
+    if (x1 > right) x1 = right;
+    if (x1 <= x0) return;
+    cui_draw_rect(ui, (cui_rect){ x0, b->y + 1.0f, x1 - x0, lh - 2.0f }, CUI_CORNERS(3), c);
+}
+
 static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
     float lh = cui__text_line_px(n);
     float fh = cui__font_line_height(ui, n->font, n->font_size);
@@ -1135,6 +1253,76 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
     int align = n->text_align;
     if (align == CUI_TEXT_START) align = n->rtl ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT;
     else if (align == CUI_TEXT_END) align = n->rtl ? CUI_TEXT_LEFT : CUI_TEXT_RIGHT;
+
+    cui__text_sel *sel = NULL;
+    cui__text_linebox *boxes = NULL;
+    int nboxes = 0, sel_lo = 0, sel_hi = 0;
+    cui_color sel_bg = (cui_color){0};
+    if (n->selectable && n->id && n->text_len > 0) {
+        sel = cui_state(ui, n->id, sizeof *sel);
+        uint64_t h = cui__text_hash(n->text, n->text_len);
+        if (sel->len != n->text_len || sel->hash != h) {
+            sel->anchor = sel->cursor = 0;
+            sel->len = n->text_len;
+            sel->hash = h;
+            sel->dragging = false;
+        }
+        nboxes = cui__text_line_boxes(ui, n, lh, r, align, tab, &boxes);
+        if (nboxes > 0) {
+            bool inside = cui__rect_contains(n->rect, ui->mx, ui->my);
+            bool pressed_now = false;
+            if (ui->mpressed[0]) {
+                if (ui->hot == n->id && inside) {
+                    int off = cui__text_offset_at(ui, n, boxes, nboxes, lh, ui->mx, ui->my);
+                    if (ui->click_count >= 2) {
+                        int a = off, b = off;
+                        cui__text_word_bounds(n->text, n->text_len, off, &a, &b);
+                        sel->anchor = a; sel->cursor = b;
+                        sel->dragging = false;
+                    } else {
+                        if (!(ui->mods & CUI_MOD_SHIFT)) sel->anchor = off;
+                        sel->cursor = off;
+                        sel->dragging = true;
+                        pressed_now = true;
+                    }
+                    ui->focus = n->id;
+                    ui->focus_visible = false;
+                } else if (ui->focus == n->id) {
+                    ui->focus = 0;
+                }
+            }
+            if (sel->dragging && !pressed_now) {
+                if (ui->mdown[0] && ui->focus == n->id)
+                    sel->cursor = cui__text_offset_at(ui, n, boxes, nboxes, lh, ui->mx, ui->my);
+                else if (!ui->mdown[0]) sel->dragging = false;
+            }
+            if (sel->anchor < 0) sel->anchor = 0;
+            if (sel->anchor > n->text_len) sel->anchor = n->text_len;
+            if (sel->cursor < 0) sel->cursor = 0;
+            if (sel->cursor > n->text_len) sel->cursor = n->text_len;
+            if (ui->focus == n->id) {
+                bool prim = (ui->mods & CUI_MOD_PRIMARY) != 0;
+                if (prim && cui_key_pressed(ui, CUI_KEY_A)) {
+                    sel->anchor = 0; sel->cursor = n->text_len;
+                    ui->kpressed[CUI_KEY_A] = 0;
+                }
+                if (prim && cui_key_pressed(ui, CUI_KEY_C)) {
+                    int lo = sel->anchor < sel->cursor ? sel->anchor : sel->cursor;
+                    int hi = sel->anchor > sel->cursor ? sel->anchor : sel->cursor;
+                    if (hi > lo) cui__text_copy(ui, n->text, lo, hi);
+                    ui->kpressed[CUI_KEY_C] = 0;
+                }
+                if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
+                    sel->anchor = sel->cursor = 0;
+                    ui->kpressed[CUI_KEY_ESCAPE] = 0;
+                }
+            }
+            sel_lo = sel->anchor < sel->cursor ? sel->anchor : sel->cursor;
+            sel_hi = sel->anchor > sel->cursor ? sel->anchor : sel->cursor;
+            sel_bg = cui_alpha(n->text_color, 0.32f);
+            if (ui->hot == n->id && inside) cui__set_cursor(ui, CUI_CURSOR_TEXT);
+        }
+    }
     if (n->flags & CUI_NF_WRAP && n->lines) {
         for (int k = 0; k < n->text_lines; k++) {
             cui_text_layout_line *L = &n->lines[k];
@@ -1143,6 +1331,7 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
             float lw = n->rtl || (tab && align != CUI_TEXT_LEFT) ? cui__text_width(ui, n->font, n->font_size, n->text + L->start, L->end - L->start, tab) : L->width;
             if (align == CUI_TEXT_CENTER) x += (r.w - lw) * 0.5f;
             else if (align == CUI_TEXT_RIGHT) x += r.w - lw;
+            if (sel && sel_hi > sel_lo && k < nboxes) cui__text_select_paint(ui, n, &boxes[k], sel_lo, sel_hi, lh, tab, sel_bg);
             ui->text_fx_base = L->start;
             ui->text_fx_line_y = r.y + lh * (float)k;
             cui__draw_text_line(ui, n->font, n->font_size, x, r.y + top_pad + lh * (float)k, n->text_color,
@@ -1161,6 +1350,7 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
                 if (align == CUI_TEXT_CENTER) x += (r.w - w) * 0.5f;
                 else if (align == CUI_TEXT_RIGHT) x += r.w - w;
             }
+            if (sel && sel_hi > sel_lo && k < nboxes) cui__text_select_paint(ui, n, &boxes[k], sel_lo, sel_hi, lh, tab, sel_bg);
             ui->text_fx_base = start;
             ui->text_fx_line_y = r.y + lh * (float)k;
             cui__draw_text_ellipsis(ui, n->font, n->font_size, x, r.y + top_pad + lh * (float)k, r.w,

@@ -339,6 +339,7 @@ typedef struct cui_node {
     float line_height;        /* multiplier */
     uint8_t text_align;      /* text or row-cell content alignment */
     cui_color text_color;
+    bool selectable;          /* text painted by the widget can be selected with the mouse */
     float baseline;           /* of text the node paints itself, from its top; 0 = from its content (cui__line_node sets it) */
     float base_y[2];          /* cui__baseline and cui__measured_baseline, once known */
     bool base_known[2];
@@ -426,6 +427,7 @@ int cui__leaf(cui_ctx *ui, cui_id id, cui_size w, cui_size h);
  * content minimum in a narrower container (never stretched). */
 void cui__soft_width(cui_node *n, cui_size requested, float def);
 int cui__text_node(cui_ctx *ui, const char *text, int len, cui_font font, float size, cui_color color, bool wrap);
+void cui__text_selectable(cui_ctx *ui, int node);
 void cui__layout(cui_ctx *ui);
 void cui__paint(cui_ctx *ui);
 int cui__float_begin(cui_ctx *ui, cui_id id, int z, cui_id anchor, int placement, float offset);

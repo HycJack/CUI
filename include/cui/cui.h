@@ -728,7 +728,7 @@ typedef struct cui_text_opts {
     cui_text_align align;
     bool nowrap;               /* single line, ellipsis when it does not fit */
     bool tabular;              /* tabular numbers */
-    bool selectable;           /* reserved */
+    bool selectable;           /* mouse selection: drag, double-click a word, Ctrl+C to copy */
     cui_size width;
     float line_height;         /* multiplier, default 1.45 */
     cui_direction direction;   /* inherited; AUTO examines this text */
@@ -1966,8 +1966,10 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * flickers between styles. An unclosed code fence always runs to the end.
  *
  * Links use the accent color with an underline that firms up on hover, show
- * their URL as a tooltip, take Tab focus and activate with Enter. Text is not
- * selectable (CUI text has no selection yet); code blocks have a copy button.
+ * their URL as a tooltip, take Tab focus and activate with Enter. With
+ * .selectable, text can be selected with the mouse (drag, double-click a word)
+ * and copied with Ctrl+C; Escape clears the selection. Code blocks have a copy
+ * button.
  * Parsing allocates only from the frame arena (about 16 bytes a line and a
  * few dozen per inline marker), so a long reply re-parses every frame. */
 typedef struct cui_markdown_opts {
@@ -1979,6 +1981,7 @@ typedef struct cui_markdown_opts {
     cui_color color;           /* body text color, default foreground; links then take it too, underlined */
     bool streaming;            /* text is still arriving */
     bool compact;              /* smaller headings and tighter spacing, for chat bubbles */
+    bool selectable;           /* text can be selected with the mouse and copied with Ctrl+C */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
@@ -2176,6 +2179,7 @@ typedef struct cui_chat_opts {
     bool last_in_group;        /* shows the avatar (others) and status (mine) */
     cui_texture avatar;        /* picture for the sender's avatar instead of initials (other people's messages) */
     bool markdown;             /* render the text with cui_markdown (compact, as wide as it needs) */
+    bool selectable;           /* message text can be selected with the mouse and copied with Ctrl+C */
     cui_markdown_result *markdown_result;   /* optional: links and task toggles the markdown reported */
 } cui_chat_opts;
 CUI_API void cui_chat_message_ex(cui_ctx *ui, const char *text, const cui_chat_opts *opts);

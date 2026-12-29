@@ -71,6 +71,7 @@ void cui_chat_message_ex(cui_ctx *ui, const char *text, const cui_chat_opts *o) 
         memset(&mo, 0, sizeof mo);
         mo.compact = true;
         mo.fit_content = true;
+        mo.selectable = o->selectable;
         if (o->mine) mo.color = cui__accent_text(ui);
         cui_push_id_int(ui, (int)mdid);
         cui_markdown_result mr = cui_markdown_ex(ui, "md", text, &mo);
@@ -79,6 +80,7 @@ void cui_chat_message_ex(cui_ctx *ui, const char *text, const cui_chat_opts *o) 
     } else {
         int t = cui__text_node(ui, text, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), o->mine ? cui__accent_text(ui) : CUI_C(ui, FOREGROUND), true);
         ui->nodes[t].line_height = 1.45f;
+        if (o->selectable) cui__text_selectable(ui, t);
     }
     cui__close(ui);
     if (o->mine && o->status && (o->last_in_group || !o->grouped)) {

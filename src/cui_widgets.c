@@ -86,6 +86,7 @@ void cui_text_ex(cui_ctx *ui, const char *text, const cui_text_opts *o) {
             if (tw > pr.w + 0.5f) cui__tooltip_passive(ui, tid, text);
         }
     }
+    if (o->selectable) cui__text_selectable(ui, i);
 }
 
 void cui_textf(cui_ctx *ui, const char *fmt, ...) {

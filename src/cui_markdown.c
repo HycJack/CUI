@@ -566,7 +566,74 @@ typedef struct {
     cui_color fg, link_c, code_bg;
     const float *hover, *focus;   /* per link of the block */
     bool underline_rest;          /* links keep a full underline (text on a colored surface) */
+    bool selectable;
+    cui_id root, leaf;
+    const int *seg_off;           /* visible-stream offset of each segment */
+    const char *vtext;            /* this block's visible text */
+    int vlen, base;               /* length and offset in the document stream */
 } md_paint;
+
+#define MD_SEL_SALT 0x5E1EC7u
+typedef struct {
+    int anchor, cursor, len;
+    uint64_t hash;
+    bool dragging;
+    cui_id focus;
+} md_sel;
+
+static bool md_word_char(unsigned char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' || ch >= 0x80;
+}
+
+static void md_word_bounds(const char *text, int len, int off, int *a, int *b) {
+    if (off < 0) off = 0;
+    if (off > len) off = len;
+    if (off == len && off > 0) off--;
+    if (!md_word_char((unsigned char)text[off])) {
+        if (off > 0 && md_word_char((unsigned char)text[off - 1])) off--;
+        else { *a = *b = off; return; }
+    }
+    int i = off, j = off;
+    while (i > 0 && md_word_char((unsigned char)text[i - 1])) i--;
+    while (j < len && md_word_char((unsigned char)text[j])) j++;
+    *a = i; *b = j;
+}
+
+static int md_inline_hit(const md_paint *p, cui_ctx *ui, float mx, float my, const cui_rect *nr) {
+    if (p->n <= 0) {
+        return my < nr->y ? 0 : p->vlen;
+    }
+    float lx = mx - nr->x, ly = my - nr->y;
+    int best = 0;
+    float bestd = 1e30f;
+    for (int q = 0; q < p->n; q++) {
+        const md_seg *s = &p->seg[q];
+        cui_font font = md_font_of(&p->f, s->style);
+        float size = md_size_of(&p->f, s->style);
+        float top = (float)s->line * p->f.lh;
+        float tx = s->x + (s->lead ? p->f.pad : 0);
+        float tw = cui__text_width(ui, font, size, s->p, s->len, false);
+        float dx = lx < tx ? tx - lx : (lx > tx + tw ? lx - (tx + tw) : 0);
+        float dy = ly < top ? top - ly : (ly > top + p->f.lh ? ly - (top + p->f.lh) : 0);
+        float d = dx * dx + dy * dy;
+        if (d < bestd) {
+            bestd = d;
+            int at = cui__text_hit(ui, font, size, s->p, s->len, lx - tx);
+            if (at < 0) at = 0;
+            if (at > s->len) at = s->len;
+            best = p->seg_off[q] + at;
+        }
+    }
+    return best;
+}
+
+static void md_sel_copy(cui_ctx *ui, const char *text, int lo, int hi) {
+    if (hi <= lo) return;
+    char *buf = cui__frame_alloc(ui, (size_t)(hi - lo) + 1);
+    memcpy(buf, text + lo, (size_t)(hi - lo));
+    buf[hi - lo] = 0;
+    cui_set_clipboard_text(ui, buf);
+}
 
 /* Slants the glyphs drawn since v0 around the baseline: a synthesized italic. */
 static void md_shear(cui_ctx *ui, int v0, float base) {
@@ -580,6 +647,45 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
     const md_font *f = &p->f;
     float fh = cui__font_line_height(ui, f->reg, f->size), asc = cui__font_ascent(ui, f->reg, f->size);
     float th = CUI_MAX(1.0f, f->size / 13.0f);
+    md_sel *S = NULL;
+    int sel_lo = 0, sel_hi = 0;
+    if (p->selectable) {
+        S = cui_state(ui, p->root ^ MD_SEL_SALT, sizeof *S);
+        cui_interact lr = cui__interact(ui, p->leaf, CUI_IF_DRAG);
+        if (lr.hovered) cui__set_cursor(ui, CUI_CURSOR_TEXT);
+        if (ui->mpressed[0] && lr.hovered && p->vlen > 0) {
+            int at = md_inline_hit(p, ui, ui->mx, ui->my, &n->rect);
+            if (ui->click_count >= 2) {
+                int a = at, b = at;
+                md_word_bounds(p->vtext, p->vlen, at, &a, &b);
+                S->anchor = p->base + a;
+                S->cursor = p->base + b;
+                S->dragging = false;
+            } else {
+                if (!(ui->mods & CUI_MOD_SHIFT)) S->anchor = p->base + at;
+                S->cursor = p->base + at;
+                S->dragging = true;
+            }
+            S->focus = p->leaf;
+            ui->focus = p->leaf;
+            ui->focus_visible = false;
+        }
+        if (S->dragging && S->focus == p->leaf && ui->focus == p->leaf) {
+            if (ui->mdown[0]) {
+                S->cursor = p->base + md_inline_hit(p, ui, ui->mx, ui->my, &n->rect);
+            } else {
+                S->dragging = false;
+            }
+        }
+        int lo = S->anchor < S->cursor ? S->anchor : S->cursor;
+        int hi = S->anchor > S->cursor ? S->anchor : S->cursor;
+        sel_lo = lo - p->base;
+        sel_hi = hi - p->base;
+        if (sel_lo < 0) sel_lo = 0;
+        if (sel_lo > p->vlen) sel_lo = p->vlen;
+        if (sel_hi < 0) sel_hi = 0;
+        if (sel_hi > p->vlen) sel_hi = p->vlen;
+    }
     for (int k = 0; k < p->n; k++) {
         const md_seg *s = &p->seg[k];
         float top = n->rect.y + (float)s->line * f->lh;
@@ -587,13 +693,23 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         float x = n->rect.x + s->x;
         cui_font font = md_font_of(f, s->style);
         float size = md_size_of(f, s->style);
+        float tx = x + (s->lead ? f->pad : 0);
         cui_color col = s->link >= 0 ? p->link_c : p->fg;
         float hv = s->link >= 0 ? p->hover[s->link] : 0;
         if (s->style & MS_CODE) {
             float ch = f->mono_size * 1.5f;
             cui_draw_rect(ui, (cui_rect){ x, top + (f->lh - ch) * 0.5f, s->w, ch }, CUI_CORNERS(4), p->code_bg);
         }
-        float tx = x + (s->lead ? f->pad : 0);
+        if (sel_hi > sel_lo) {
+            int off = p->seg_off[k];
+            int a = off > sel_lo ? off : sel_lo;
+            int e = off + s->len < sel_hi ? off + s->len : sel_hi;
+            if (e > a) {
+                float x0 = tx + cui__text_width(ui, font, size, s->p, a - off, false);
+                float x1 = tx + cui__text_width(ui, font, size, s->p, e - off, false);
+                if (x1 > x0) cui_draw_rect(ui, (cui_rect){ x0, top + 1.0f, x1 - x0, f->lh - 2.0f }, CUI_CORNERS(3), cui_alpha(p->fg, 0.30f));
+            }
+        }
         int v0 = ui->dl.vtx_count;
         cui__draw_text_line(ui, font, size, tx, base - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
         if (s->style & MS_EM) md_shear(ui, v0, base);
@@ -658,8 +774,62 @@ typedef struct {
     float u;                     /* spacing unit: body / 13 */
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
     int link_seq, code_seq, table_seq;
+    int sel_seq, vlen, vcap;
+    bool selectable;
+    char *vis;
+    uint64_t vhash;
     cui_markdown_result *res;
 } md_ctx;
+
+/* md_sel_leaf_id: a stable id per inline block within the markdown root. */
+static cui_id md_sel_leaf_id(md_ctx *c, int seq) {
+    uint32_t key[2] = { (uint32_t)c->id, (uint32_t)seq };
+    return cui__hash(key, sizeof key, MD_SEL_SALT);
+}
+
+/* Visible text of one inline block; segment boundaries become newlines between lines. */
+static char *md_vis_build(cui_ctx *ui, const md_lay *L, int **offs_out, int *len_out) {
+    int total = 0;
+    int *offs = cui__frame_alloc(ui, sizeof(int) * (size_t)(L->n + 1));
+    for (int q = 0; q < L->n; q++) {
+        if (q > 0 && L->seg[q].line != L->seg[q - 1].line) total++;
+        offs[q] = total;
+        total += L->seg[q].len;
+    }
+    offs[L->n] = total;
+    char *vt = cui__frame_alloc(ui, (size_t)total + 1);
+    int o = 0;
+    for (int q = 0; q < L->n; q++) {
+        if (q > 0 && L->seg[q].line != L->seg[q - 1].line) vt[o++] = '\n';
+        memcpy(vt + o, L->seg[q].p, (size_t)L->seg[q].len);
+        o += L->seg[q].len;
+    }
+    vt[o] = 0;
+    *offs_out = offs;
+    *len_out = total;
+    return vt;
+}
+
+/* Appends to the document's visible stream. The hash lets a streaming reply
+ * drop a selection that no longer covers the same words. */
+static void md_vis_append(md_ctx *c, const char *p, int len) {
+    if (len <= 0) return;
+    if (c->vlen + len > c->vcap) {
+        int ncap = c->vcap ? c->vcap * 2 : 128;
+        while (ncap < c->vlen + len) ncap *= 2;
+        char *ns = cui__frame_alloc(c->ui, (size_t)ncap + 1);
+        if (c->vlen) memcpy(ns, c->vis, (size_t)c->vlen);
+        c->vis = ns; c->vcap = ncap;
+    }
+    for (int i = 0; i < len; i++) {
+        unsigned char ch = (unsigned char)p[i];
+        c->vhash ^= ch;
+        c->vhash *= 1099511628211ull;
+    }
+    memcpy(c->vis + c->vlen, p, (size_t)len);
+    c->vlen += len;
+    c->vis[c->vlen] = 0;
+}
 
 typedef struct { float w; int depth; bool tight; cui_color fg; } md_box;
 
@@ -722,12 +892,26 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         if (r.clicked) c->res->link = url;
         if (!lk->autolink) { ui->last_id = id; cui_tooltip(ui, r.hovered && url ? url : ""); }
     }
-    int leaf = cui__leaf(ui, 0, CUI_FILL, CUI_PX((float)L.lines * f->lh));
+    int *seg_off = NULL, vlen = 0, vbase = 0;
+    char *vtext = NULL;
+    if (c->selectable) {
+        vtext = md_vis_build(ui, &L, &seg_off, &vlen);
+        if (c->vlen > 0) md_vis_append(c, "\n", 1);
+        vbase = c->vlen;
+        md_vis_append(c, vtext, vlen);
+    }
+    cui_id sid = c->selectable ? md_sel_leaf_id(c, c->sel_seq++) : 0;
+    int leaf = cui__leaf(ui, sid, CUI_FILL, CUI_PX((float)L.lines * f->lh));
+    if (sid) ui->nodes[leaf].flags |= CUI_NF_INTERACTIVE;
     md_paint *p = cui__frame_alloc(ui, sizeof *p);
+    memset(p, 0, sizeof *p);
     p->seg = L.seg; p->n = L.n; p->f = *f;
     p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg;
     p->hover = hover; p->focus = focus;
     p->underline_rest = c->custom_color;
+    p->selectable = c->selectable;
+    p->root = c->id; p->leaf = sid;
+    p->seg_off = seg_off; p->vtext = vtext; p->vlen = vlen; p->base = vbase;
     ui->nodes[leaf].paint = md_paint_inline;
     ui->nodes[leaf].paint_data = p;
     if (in->nlinks > 0) {
@@ -1326,6 +1510,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     memset(&c, 0, sizeof c);
     c.ui = ui; c.id = id; c.src = text; c.len = len; c.res = &res;
     c.streaming = o->streaming; c.compact = o->compact; c.fit = o->fit_content;
+    c.selectable = o->selectable;
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;
@@ -1384,6 +1569,34 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
 
     cui_pop_id(ui);
     cui__close(ui);
+    if (c.selectable) {
+        md_sel *S = cui_state(ui, id ^ MD_SEL_SALT, sizeof *S);
+        if (S->len != c.vlen || S->hash != c.vhash) {
+            S->anchor = S->cursor = 0;
+            S->dragging = false;
+            S->focus = 0;
+        }
+        S->len = c.vlen;
+        S->hash = c.vhash;
+        if (S->focus && ui->focus == S->focus) {
+            bool prim = (ui->mods & CUI_MOD_PRIMARY) != 0;
+            if (prim && cui_key_pressed(ui, CUI_KEY_A)) {
+                S->anchor = 0; S->cursor = c.vlen;
+                ui->kpressed[CUI_KEY_A] = 0;
+            }
+            if (prim && cui_key_pressed(ui, CUI_KEY_C)) {
+                int lo = S->anchor < S->cursor ? S->anchor : S->cursor;
+                int hi = S->anchor > S->cursor ? S->anchor : S->cursor;
+                if (hi > lo && c.vis) md_sel_copy(ui, c.vis, lo, hi);
+                ui->kpressed[CUI_KEY_C] = 0;
+            }
+            if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
+                S->anchor = S->cursor = 0;
+                S->dragging = false;
+                ui->kpressed[CUI_KEY_ESCAPE] = 0;
+            }
+        }
+    }
     if (c.fit) ui->nodes[root].pref_hint = CUI_MAX(1.0f, CUI_MIN(natural, 1e6f));
     ui->last_id = id;
     return res;
