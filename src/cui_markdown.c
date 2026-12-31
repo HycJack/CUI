@@ -670,12 +670,15 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
             ui->focus = p->leaf;
             ui->focus_visible = false;
         }
-        if (S->dragging && S->focus == p->leaf && ui->focus == p->leaf) {
-            if (ui->mdown[0]) {
-                S->cursor = p->base + md_inline_hit(p, ui, ui->mx, ui->my, &n->rect);
-            } else {
-                S->dragging = false;
-            }
+        /* The pointer may be over another block of this document: each block's
+         * paint runs, and the one under the pointer moves the cursor there, so
+         * one drag can run across paragraphs and list items. */
+        if (S->dragging && ui->mdown[0] && ui->mx >= n->rect.x &&
+            ui->mx <= n->rect.x + n->rect.w && ui->my >= n->rect.y &&
+            ui->my <= n->rect.y + n->rect.h) {
+            S->cursor = p->base + md_inline_hit(p, ui, ui->mx, ui->my, &n->rect);
+        } else if (S->dragging && !ui->mdown[0]) {
+            S->dragging = false;
         }
         int lo = S->anchor < S->cursor ? S->anchor : S->cursor;
         int hi = S->anchor > S->cursor ? S->anchor : S->cursor;
